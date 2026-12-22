@@ -7,37 +7,37 @@
 :TODO_SET: plans
 :PLANS_SINCE: [2026-09-25 Fri]
 :END:
-*** COMPLETE frag repository restructure
+*** DONE_PLAN frag repository restructure
 :PROPERTIES:
 :ID:       31c5217d-ee52-4127-9ba5-129cca04358f
 :END:
 [[file:docs/superpowers/plans/2026-03-12-frag-restructure-plan.md]]
-*** COMPLETE NF1 fragmentomics feature migration
+*** DONE_PLAN NF1 fragmentomics feature migration
 :PROPERTIES:
 :ID:       b798ffe9-5622-466a-88c7-95743872c743
 :END:
 [[file:docs/superpowers/plans/2026-03-13-nf1-feature-migration.md]]
-*** COMPLETE frag to biopipe standard conformance, Pass 1
+*** DONE_PLAN frag to biopipe standard conformance, Pass 1
 :PROPERTIES:
 :ID:       c6b76c36-deee-4b7c-aff2-26b421b22ac5
 :END:
 [[file:docs/superpowers/plans/2026-06-09-frag-biopipe-conformance-plan.md]]
-*** COMPLETE frag_checks Pass 2a
+*** DONE_PLAN frag_checks Pass 2a
 :PROPERTIES:
 :ID:       54373b91-55d0-4e23-8147-ea16c1d025d6
 :END:
 [[file:docs/superpowers/plans/2026-06-10-frag-checks-pass2a-plan.md]]
-*** COMPLETE frag_checks Pass 2b
+*** DONE_PLAN frag_checks Pass 2b
 :PROPERTIES:
 :ID:       1d6124ca-7c40-4b4f-bf9c-951735362df0
 :END:
 [[file:docs/superpowers/plans/2026-06-10-frag-checks-pass2b-plan.md]]
-*** COMPLETE frag v2, strand-aware end motifs and biopipe conformance
+*** DONE_PLAN frag v2, strand-aware end motifs and biopipe conformance
 :PROPERTIES:
 :ID:       698b670f-7dc6-46e2-9665-d4b9298f6c48
 :END:
 [[file:docs/superpowers/plans/2026-09-24-frag-v2-end-motif-biopipe-plan.md]]
-*** COMPLETE frag v2, round 2 (read regions, DELFI bins, duplicates, full biopipe structure)
+*** DONE_PLAN frag v2, round 2 (read regions, DELFI bins, duplicates, full biopipe structure)
 :PROPERTIES:
 :ID:       af923062-0644-4875-b275-e090acb97c3e
 :END:
@@ -6369,7 +6369,7 @@ Fragment length bins are not independent; a sample producing many 75 bp fragment
 The monotonic decay of selection frequency from W1 to W3 could be a mathematical artifact of the healthy denominator increasing toward the mononucleosome peak, rather than a biological gradient of nucleosome unwrapping. These explanations are not mutually exclusive: the biophysics predicts the denominator gradient (healthy nucleosomes are intact, so short fragments are rare), so the "artifact" IS the biological signal. But the interpretation should be framed carefully to avoid overclaiming a validated unwrapping mechanism when the data show a ratio gradient that is consistent with, but does not prove, the unwrapping model.
 
 *** Ideas                                                          :noexport:
-- [[id:28f0b200-7052-424f-a9ff-35e3c6234efb][Cross-modal methylation-fragmentomics enrichment (career.org)]]
+- [[id:f669e5af-73ec-4054-be27-29e15a5dabd3][Cross-modal methylation-fragmentomics enrichment (career.org)]]
 **** GC diagnostic (not yet implemented)
 Before skipping GC correction, compute the Pearson correlation between fragment GC content and fragment length in tumor samples and in healthy samples. Similar correlations confirm GC correction is unnecessary. Divergent correlations warrant IPW weighting.
 
