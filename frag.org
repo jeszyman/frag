@@ -5693,14 +5693,14 @@ echo done > round2.done
 #+end_src
 
 *** Known deviations from the biopipe standard
-- Research material stays in this repository: the =:bioinfo-dev:= fragment-window notebook section of =frag.org= (with its own :noexport: Ideas), and =dev/=, =data/= and =plots/=.
+- Research material stays in this repository: the =:bioinfo_dev:= fragment-window notebook section of =frag.org= (with its own :noexport: Ideas), and =dev/=, =data/= and =plots/=.
 - =config/cfdna-test.yaml= and =workflows/cfdna-test.smk= are a per-machine configuration and wrapper for the kh_01 full-genome check on jeff-beast, tracked here under Validation.
 - =resources/= holds files no rule reads: the export tooling and research files (=inline_html.py=, =org.css=, =frag_refs.bib=, the report HTML and the Mathios supplementary xlsx), and in =resources/data/= the older bin and region files =keep.bed=, =gc.bed=, =gc5mb.tsv= and =hg19-blacklist.v2.bed.gz=, and the Mathios 2021 bin table kept as the reference the hg38 bins are compared against.
 - =config/precommit_git_hook= is tracked (pre-existing).
 - =tools/get_test_data.sh= deletes and rebuilds =tests/full/inputs/=, which also holds two committed fixtures it does not rebuild (=cytoBand.chr22.txt=, =delfi_bins.chr22.tsv=); restore them with =git checkout -- tests/full/inputs= after running it.
 - Undeclared config keys warn, they do not fail (as in rmeth).
 
-** Fragment Length Window Optimization for cfDNA ctDNA Enrichment :bioinfo-dev:
+** Fragment Length Window Optimization for cfDNA ctDNA Enrichment :bioinfo_dev:
 :PROPERTIES:
 :ID:       61d07182-2526-484b-a889-b07cb9f0c8de
 :header-args:jupyter-R: :session ews :kernel biotools :async yes :exports code :dir /home/jeszyman/repos/frag/dev/fragment_window_optimization/ews_bootstrap
