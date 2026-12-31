@@ -20,6 +20,8 @@ FILES=(
   counts/lib001.chr22.cnt_short.tmp
   counts/lib002.chr22.cnt_long.tmp
   counts/lib002.chr22.cnt_short.tmp
+  counts/lib003.chr22.cnt_long.tmp
+  counts/lib003.chr22.cnt_short.tmp
   features/chr22.motif_diversity.csv
   features/chr22.ratios_normalized.csv
   frags/chr22.frag_counts.tsv
@@ -34,14 +36,21 @@ FILES=(
   frags/lib002.chr22.norm_long.bed
   frags/lib002.chr22.norm_short.bed
   frags/lib002.chr22.sampled_frag.bed
+  frags/lib003.chr22.frag.bed
+  frags/lib003.chr22.gc_distro.csv
+  frags/lib003.chr22.norm_long.bed
+  frags/lib003.chr22.norm_short.bed
+  frags/lib003.chr22.sampled_frag.bed
   histograms/chr22.count_histogram.csv
   histograms/chr22.freq_histogram.csv
   histograms/lib001.chr22.length_hist.tsv
   histograms/lib002.chr22.length_hist.tsv
+  histograms/lib003.chr22.length_hist.tsv
   motifs/chr22.all_motifs.tsv
   motifs/chr22.motif_counts.tsv
   motifs/lib001.chr22.motif_counts.tsv
   motifs/lib002.chr22.motif_counts.tsv
+  motifs/lib003.chr22.motif_counts.tsv
   ref/chr22.delfi_bins.bed
   ref/chr22.read_regions.bed
 )

@@ -96,7 +96,7 @@ Reads are kept on chr1 to chr22 outside blacklisted bases, with MAPQ ≥ 30, and
 The conda environment is [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] (every package pinned, Snakemake included). Run Snakemake from inside it, or from any Snakemake with =--use-conda=.
 
 *** Testing
-- Fixture run: [[file:tests/full/inputs][=tests/full/inputs/=]] holds a chr22 reference subset and 60,000 read pairs from each of four PRJNA326698 cfDNA WGS libraries (the wrapper uses lib001 and lib002), rebuilt by [[file:tools/get_test_data.sh][=tools/get_test_data.sh=]]. From the repository root, =snakemake --cores 4= runs it inside an environment built from [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] (or add =--use-conda=; the root [[file:Snakefile][=Snakefile=]] includes [[file:workflows/test.smk][=workflows/test.smk=]]); add =--dry-run= to plan only.
+- Fixture run: [[file:tests/full/inputs][=tests/full/inputs/=]] holds a chr22 reference subset and 60,000 read pairs from each of four cfDNA WGS libraries of BioProject [[https://www.ncbi.nlm.nih.gov/bioproject/PRJNA326698][PRJNA326698]], rebuilt by =tools/get_test_data.sh=. From the repository root, =snakemake --cores 4= runs it inside an environment built from [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] (or add =--use-conda=; the root [[file:Snakefile][=Snakefile=]] includes [[file:workflows/test.smk][=workflows/test.smk=]]); add =--dry-run= to plan only.
 - Pinned outputs: =tools/check_expected_outputs.sh tests/full= compares 28 byte-stable fixture outputs to the md5 pins in [[file:tests/expected_outputs.md5][=tests/expected_outputs.md5=]] and 5 floating-point tables numerically (relative tolerance 1e-6) to copies in [[file:tests/expected][=tests/expected/=]].
 - Unit tests: =python -m pytest -q tests/unit= (known-answer tests of the end-motif extractor, the motif matrix, the read regions, the DELFI bins, the fragment BED, the bin counts, the length histograms, the ratios, the motif diversity score and the GC steps, and tests of the config schema and of the module's wrapper contract). Tests that need samtools, bedtools or Rscript skip when they are not on PATH; =FRAG_REQUIRE_TOOLS=1= makes that an error.
 - Continuous integration (GitHub Actions, on push to master and on pull requests): smk-dry (DAG dry run and unit tests), smk-run (full fixture run and pinned-output check), test-data (fixture rebuild).
@@ -124,6 +124,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] The fixture run processes three libraries: lib001 and lib002 as the healthy reference and lib003, a cancer library. With two libraries that were both the reference, the arm z-scores were +0.7071 and -0.7071 whatever the data, and the GC step never ran on a library outside the reference. The outputs of lib001 and lib002 are unchanged, lib003 adds 9 pinned files (37 in all), and the tables that hold one row or column per library are pinned again with three. Verified: 64 unit tests pass; fixture run completes (44 steps); pins ok.
   - [2026-12-31 Thu] The three plot scripts carry their figure sizes and theme and no longer load =~/repos/science/R/figure_schema.R= when that file exists, so a machine with the file and a machine without it draw the same PDFs. The three fixture PDFs are the same, pixel for pixel, as those drawn with the file. Verified: 64 unit tests pass; fixture run completes; pins ok.
   - [2026-12-31 Thu] Each of the 25 rules that run a script lists the script among its inputs, with the shared check helper the script loads, so a changed script reruns its rule and the rules after it. A script named only in =shell:= was not seen by Snakemake, and a run in an existing output folder kept the outputs of the old script. The first run with this version in an existing output folder reruns the rules that run a script (35 of the fixture's 40 steps). The outputs are unchanged. Verified: 63 unit tests pass; fixture run completes; pins ok; on the fixture a touched script reruns no step and a changed fragment BED script reruns 23 steps.
   - [2026-12-31 Thu] A run stops at startup on a sample sheet that lacks the =r1_basename=, =r2_basename=, or =library_id= column, on a selected library listed on two rows, and on a library ID with a dot. The wrapper checks the columns and the rows, and the module checks the IDs and constrains the =library_id= wildcard to names without a dot. A library ID with a dot was cut at the dot by the count merge and the length frequency matrix and kept whole by the other steps, and of two rows for one library the reads of the later row were used. The outputs of a valid sample sheet are unchanged. Verified: 62 unit tests pass; fixture run completes; pins ok.
@@ -4116,7 +4117,7 @@ Test data is paired-end WGS (whole-genome sequencing) of cell-free DNA, not EM-s
 | SRR3819940    | lib004     | cancer  |
 
 *** Test sample sheet
-The fixture sample sheet: the four PRJNA326698 libraries; the test wrapper selects lib001 and lib002.
+The fixture sample sheet lists the four libraries of BioProject [[https://www.ncbi.nlm.nih.gov/bioproject/PRJNA326698][PRJNA326698]]. The test wrapper selects lib001 and lib002, which are the healthy reference, and lib003, a cancer library, so the GC step and the arm z-scores also run on a library outside the reference.
 
 #+begin_src text :tangle ./config/samples_test.tsv
 r1_basename	r2_basename	library_id	cohort
@@ -4295,7 +4296,7 @@ class SampleTable:
 
 samples = SampleTable(
     tsv_path=config["sample-tsv-path"],
-    selected_ids=["lib001", "lib002"],
+    selected_ids=["lib001", "lib002", "lib003"],
 )
 
 FRAG_LIBRARY_IDS = samples.frag_library_ids
@@ -5827,7 +5828,7 @@ def test_schema_declares_exactly_the_keys_the_wrapper_reads():
 #+end_src
 
 *** Pinned outputs
-The fixture run's deterministic outputs are checked by =tools/check_expected_outputs.sh tests/full=, which prints =ok= or =DIFF= per file and exits 1 on any difference; =--write= regenerates the expectations. Byte-stable files (28) are pinned by md5 in =tests/expected_outputs.md5= (a =.gz= file is summed on its decompressed bytes): the per-bin counts, fragment BEDs and GC distributions, ratios and row-normalized ratios, length histograms, end-motif counts and matrices, motif diversity, and the read regions and DELFI bins. Five floating-point tables change in their last digits with the BLAS kernel (the NMF W and H matrices, the F-profiles, the motif-per-F-profile table and the arm z-scores; their md5 differed between =OPENBLAS_CORETYPE= Haswell, SkylakeX and Prescott, by at most 4.2 × 10⁻¹² absolute), so they are compared numerically against copies in =tests/expected/=: same shape and row and column labels, and =numpy.isclose= with =rtol= 1e-6 and =atol= 1e-9. The check also fails when the md5 file does not list exactly the pinned file set, so an empty or truncated pin file cannot pass. The arm z-score table is a weak check on this fixture: both libraries are the healthy reference and chr22 has one scored arm, so the two z-scores are always ±0.7071 whatever the counts; the pinned per-bin counts carry the check on the inputs to that step. Left out: the filtered BAMs (their headers differ between runs), the three QC PDFs and the two fastp HTML reports (both differed between runs), the fastp JSON and processed FASTQs (their content depends on fastp's threading and the paths it records), the aligned BAMs and the BWA index (large binaries downstream steps already cover), and =healthy_med.rds= (R serialization format depends on the R version).
+The fixture run's deterministic outputs are checked by =tools/check_expected_outputs.sh tests/full=, which prints =ok= or =DIFF= per file and exits 1 on any difference; =--write= regenerates the expectations. Byte-stable files (37) are pinned by md5 in =tests/expected_outputs.md5= (a =.gz= file is summed on its decompressed bytes): the per-bin counts, fragment BEDs and GC distributions, ratios and row-normalized ratios, length histograms, end-motif counts and matrices, motif diversity, and the read regions and DELFI bins. Five floating-point tables change in their last digits with the BLAS kernel (the NMF W and H matrices, the F-profiles, the motif-per-F-profile table and the arm z-scores; their md5 differed between =OPENBLAS_CORETYPE= Haswell, SkylakeX and Prescott, by at most 4.2 × 10⁻¹² absolute), so they are compared numerically against copies in =tests/expected/=: same shape and row and column labels, and =numpy.isclose= with =rtol= 1e-6 and =atol= 1e-9. The check also fails when the md5 file does not list exactly the pinned file set, so an empty or truncated pin file cannot pass. The arm z-score table is a weak check on this fixture: both libraries are the healthy reference and chr22 has one scored arm, so the two z-scores are always ±0.7071 whatever the counts; the pinned per-bin counts carry the check on the inputs to that step. Left out: the filtered BAMs (their headers differ between runs), the three QC PDFs and the two fastp HTML reports (both differed between runs), the fastp JSON and processed FASTQs (their content depends on fastp's threading and the paths it records), the aligned BAMs and the BWA index (large binaries downstream steps already cover), and =healthy_med.rds= (R serialization format depends on the R version).
 
 #+begin_src bash :tangle ./tools/check_expected_outputs.sh
 #!/usr/bin/env bash
@@ -5852,6 +5853,8 @@ FILES=(
   counts/lib001.chr22.cnt_short.tmp
   counts/lib002.chr22.cnt_long.tmp
   counts/lib002.chr22.cnt_short.tmp
+  counts/lib003.chr22.cnt_long.tmp
+  counts/lib003.chr22.cnt_short.tmp
   features/chr22.motif_diversity.csv
   features/chr22.ratios_normalized.csv
   frags/chr22.frag_counts.tsv
@@ -5866,14 +5869,21 @@ FILES=(
   frags/lib002.chr22.norm_long.bed
   frags/lib002.chr22.norm_short.bed
   frags/lib002.chr22.sampled_frag.bed
+  frags/lib003.chr22.frag.bed
+  frags/lib003.chr22.gc_distro.csv
+  frags/lib003.chr22.norm_long.bed
+  frags/lib003.chr22.norm_short.bed
+  frags/lib003.chr22.sampled_frag.bed
   histograms/chr22.count_histogram.csv
   histograms/chr22.freq_histogram.csv
   histograms/lib001.chr22.length_hist.tsv
   histograms/lib002.chr22.length_hist.tsv
+  histograms/lib003.chr22.length_hist.tsv
   motifs/chr22.all_motifs.tsv
   motifs/chr22.motif_counts.tsv
   motifs/lib001.chr22.motif_counts.tsv
   motifs/lib002.chr22.motif_counts.tsv
+  motifs/lib003.chr22.motif_counts.tsv
   ref/chr22.delfi_bins.bed
   ref/chr22.read_regions.bed
 )

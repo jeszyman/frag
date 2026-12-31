@@ -123,7 +123,7 @@ class SampleTable:
 
 samples = SampleTable(
     tsv_path=config["sample-tsv-path"],
-    selected_ids=["lib001", "lib002"],
+    selected_ids=["lib001", "lib002", "lib003"],
 )
 
 FRAG_LIBRARY_IDS = samples.frag_library_ids
