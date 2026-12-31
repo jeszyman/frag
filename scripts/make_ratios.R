@@ -45,7 +45,9 @@ compute_ratios <- function(frags) {
     mutate_at(vars(start, end, count), as.numeric) %>%
     pivot_wider(names_from = len_class, values_from = count,
                 values_fn = function(x) mean(x)) %>%
-    mutate(fract = short / long) %>%
+    # A bin with no long fragment has no ratio; Inf or NaN there would spread
+    # to every centered ratio of the library.
+    mutate(fract = if_else(long > 0, short / long, NA_real_)) %>%
     select(library, chr, start, end, fract) %>%
     group_by(library) %>%
     mutate(ratio.centered = scale(fract, scale = FALSE)[, 1]) %>%

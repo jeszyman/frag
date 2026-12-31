@@ -126,6 +126,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] A bin that holds no long fragment (151 to 220 bp) of a library gets no ratio (NA), and the other bins of that library are centered on their own mean. Such a bin gave Inf or NaN, which spread to every centered ratio of the library. This can occur at very low depth. The outputs are unchanged where all bins hold long fragments. Verified: the new test failed before the change; 105 unit tests pass; the kh_01 ratio table is byte-identical, with at least 88,550 long fragments per bin.
   - [2026-12-31 Thu] The F-profile step reports the shares of the six published F-profiles (Zhou et al. 2023) in =features/ref.founder_fprofiles.tsv=, beside the profiles learned from the libraries of the run, and every F-profile number changes. Three corrections: (1) observed end-motif fractions are divided by the fraction of each 4-mer in the autosome regions that the reads come from (new rule [[file:workflows/frag.smk][=frag_expected_motifs=]]), as in the paper; (2) learned profiles are scaled to sum to 1 before the fit, so a library mixed half and half from two profiles is 50% and 50%, where it was 32% and 68%; (3) a run with fewer libraries than learned profiles says so in the log. A single library still gives one learned profile at 100%, and its published profile shares are complete. The config needs the new key [[file:config/config.schema.yaml][=fprofiles.founder_tsv=]], made by =tools/get_founder_fprofiles.py=, and a wrapper of the module defines =FRAG_FOUNDER_PROFILES=. The motif counts, fractions, and diversity scores are unchanged. Verified: 104 unit tests pass; fixture run completes; pins ok; on kh_01, a healthy library, F-profile I is 43.3% (healthy plasma in the paper: median 42.9%, range 33.2 to 48.7%, 18 samples).
   - [2026-12-31 Thu] Known-answer unit tests for the alignment filter, the contig-name check, the arm z-scores, the length-profile and end-motif decompositions, and the fragment-length and ratio plots, which had none. No script changes. One test is marked as an expected failure: a library mixed half and half from two end-motif profiles is reported as about 32% and 68%, because the percentages follow the scale of the fitted components.
   - [2026-12-31 Thu] Six corrections that change no output. The healthy GC summary and the length matrix scripts take each input file as its own argument, where the rule joined the paths into one argument that broke on a path with a space. The length histogram script stops on a range whose start is above its end. The arm z-score rule removes its temporary file when the shell exits. The arm z-score heatmap uses the scale -1 to 1 when no z-score is present, where it took -Inf as its limit. The wrappers read the required key =healthy_libraries= without a default, and their symlink rule writes a log. Verified: 79 unit tests pass; fixture run completes; pins ok.
@@ -2285,7 +2286,9 @@ compute_ratios <- function(frags) {
     mutate_at(vars(start, end, count), as.numeric) %>%
     pivot_wider(names_from = len_class, values_from = count,
                 values_fn = function(x) mean(x)) %>%
-    mutate(fract = short / long) %>%
+    # A bin with no long fragment has no ratio; Inf or NaN there would spread
+    # to every centered ratio of the library.
+    mutate(fract = if_else(long > 0, short / long, NA_real_)) %>%
     select(library, chr, start, end, fract) %>%
     group_by(library) %>%
     mutate(ratio.centered = scale(fract, scale = FALSE)[, 1]) %>%
@@ -6690,7 +6693,7 @@ def test_table_s1_with_a_missing_row_or_a_wrong_sum_is_refused():
         parse_table(table_text(value="0.0050"))
 #+end_src
 
-The ratio tests give [[file:scripts/make_ratios.R][=scripts/make_ratios.R=]] short and long counts of two libraries in two bins and assert the short/long ratio and its value centered within the library. They give [[file:scripts/ratio_row_normalize.R][=scripts/ratio_row_normalize.R=]] ratios of 1, 2, 3 and 2, 4, 6 in three bins, which both become -1, 0, 1, with a chrX bin and a bin that one library lacks, which are dropped.
+The ratio tests give [[file:scripts/make_ratios.R][=scripts/make_ratios.R=]] short and long counts of two libraries in two bins and assert the short/long ratio and its value centered within the library. A third test adds two bins that hold no long fragment and asserts that they get no ratio and that the other bins are centered on their own mean. They give [[file:scripts/ratio_row_normalize.R][=scripts/ratio_row_normalize.R=]] ratios of 1, 2, 3 and 2, 4, 6 in three bins, which both become -1, 0, 1, with a chrX bin and a bin that one library lacks, which are dropped.
 
 #+begin_src python :tangle ./tests/unit/test_ratios.py :mkdirp yes
 """Known-answer tests for scripts/make_ratios.R and
@@ -6746,6 +6749,25 @@ def test_ratio_is_short_over_long_centered_within_each_library(tmp_path):
     assert got.loc[("libA", 100), "ratio.centered"] == pytest.approx(0.5)
     assert got.loc[("libB", 0), "ratio.centered"] == pytest.approx(0.125)
     assert got.loc[("libB", 100), "ratio.centered"] == pytest.approx(-0.125)
+
+
+def test_a_bin_without_long_fragments_has_no_ratio_and_spares_the_others(tmp_path):
+    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount"]
+    # Short and long counts per bin; bin 3 has 0/0 and bin 4 has 5/0.
+    for i, (short, long) in enumerate(((10, 20), (30, 20), (0, 0), (5, 0))):
+        for len_class, n in (("short", short), ("long", long)):
+            rows.append(
+                f"libA\t{len_class}\tchr1\t{i * 100}\t{i * 100 + 100}\t0.4\t{n}"
+            )
+    counts = tmp_path / "chrT.frag_counts.tsv"
+    counts.write_text("\n".join(rows) + "\n")
+    out = tmp_path / "chrT.ratios.tsv"
+    rscript("make_ratios.R", counts, out)
+    got = pd.read_csv(out, sep="\t").set_index("start")
+    assert got.loc[[200, 300], ["fract", "ratio.centered"]].isna().all().all()
+    # The center is the mean of the two bins that have a ratio.
+    assert got.loc[0, "ratio.centered"] == pytest.approx(-0.5)
+    assert got.loc[100, "ratio.centered"] == pytest.approx(0.5)
 
 
 def test_row_normalization_gives_each_library_mean_zero_and_sd_one(tmp_path):
@@ -7150,6 +7172,14 @@ Checks of the pipeline on real, full-genome data. These run on jeff-beast agains
 A single healthy library, kh_01 (NovaSeq X), run through the whole module on the full ncbi_hg38 reference on jeff-beast, with outputs under =/mnt/data/projects/cfdna/frag/=. It checks that every rule runs at full-genome scale, which the chr22 fixture cannot. It is not run in CI. On [2026-03-24 Tue] all 27 of 27 steps completed. Arm z-scores are all NA and the NMF and F-profile outputs are degenerate with one library, as expected.
 
 [2026-12-31 Thu] The published F-profile shares of kh_01, computed with the scripts of this version from 290,002,503 fragment ends, are I 43.3%, II 7.3%, III 4.5%, IV 5.1%, V 23.1%, and VI 16.7%. In the 18 human plasma samples of Zhou et al. (2023), I has a median of 42.9% (range 33.2 to 48.7%) and II a median of 12.5% (range 6.2 to 18.4%), so both are in range. The fitted and observed normalized frequencies correlate at 0.984, and at 0.777 when the frequencies are not divided by the genome's.
+
+[2026-12-31 Thu] kh_01 was run again with v3.0.0, with outputs under =/mnt/data/projects/cfdna/frag-v3.0.0/=. All 29 of 29 steps completed in 4 h 25 min. The fragment BED holds 144,289,016 fragments. On chr21 it has 1,837,456 rows for the 1,837,456 read pairs of the filtered BAM, where the run of [2026-03-24 Tue] had 421,699 rows for 1,508,725 pairs. The short/long ratio has a mean of 0.282 over the 487 bins, and it was 1.25 in the March run, whose fragment BED had lost most long fragments. Ratios, bin counts, and length histograms under =/mnt/data/projects/cfdna/frag/= are superseded by this run.
+
+Four measurements of the v3.0.0 run bear on the open method questions.
+- GC step: kh_01 is its own healthy reference here, so a correction toward the reference would leave its GC distribution as it is. The resampling moved 14.2% of the fragments to another GC stratum. The bin ratios correlate at 0.989 with the ratios computed without the GC step.
+- Fragment ends: for 6,028 of the 1,837,456 chr21 pairs (0.33%) the read that starts second ends first, and the row stops at its end, 24 bp short on average. The length class changes for 1,284 of them.
+- Longest fragments: 6,747 rows (0.005%) are longer than 1,000 bp, and the longest is 245 Mb.
+- Bin edges: 7,530 of 115.6 million counted fragments span two bins and are counted in both. Counting fragments of 221 to 250 bp as long as well lowers the mean ratio from 0.289 to 0.285, and the bins keep their order (r = 1.000).
 
 #+begin_example
 snakemake -s workflows/cfdna-test.smk --configfile config/cfdna-test.yaml --use-conda --cores 32

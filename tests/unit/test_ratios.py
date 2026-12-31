@@ -53,6 +53,25 @@ def test_ratio_is_short_over_long_centered_within_each_library(tmp_path):
     assert got.loc[("libB", 100), "ratio.centered"] == pytest.approx(-0.125)
 
 
+def test_a_bin_without_long_fragments_has_no_ratio_and_spares_the_others(tmp_path):
+    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount"]
+    # Short and long counts per bin; bin 3 has 0/0 and bin 4 has 5/0.
+    for i, (short, long) in enumerate(((10, 20), (30, 20), (0, 0), (5, 0))):
+        for len_class, n in (("short", short), ("long", long)):
+            rows.append(
+                f"libA\t{len_class}\tchr1\t{i * 100}\t{i * 100 + 100}\t0.4\t{n}"
+            )
+    counts = tmp_path / "chrT.frag_counts.tsv"
+    counts.write_text("\n".join(rows) + "\n")
+    out = tmp_path / "chrT.ratios.tsv"
+    rscript("make_ratios.R", counts, out)
+    got = pd.read_csv(out, sep="\t").set_index("start")
+    assert got.loc[[200, 300], ["fract", "ratio.centered"]].isna().all().all()
+    # The center is the mean of the two bins that have a ratio.
+    assert got.loc[0, "ratio.centered"] == pytest.approx(-0.5)
+    assert got.loc[100, "ratio.centered"] == pytest.approx(0.5)
+
+
 def test_row_normalization_gives_each_library_mean_zero_and_sd_one(tmp_path):
     rows = ["library\tchr\tstart\tend\tfract"]
     for lib, scale in (("libA", 1), ("libB", 2)):
