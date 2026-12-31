@@ -124,6 +124,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] The count merge reads the count files of the libraries in the run, which the rule passes to the script by name. A count file left in the counts folder by an earlier run with other libraries no longer enters the count table. The outputs are unchanged where the folder holds no such file. Verified: 57 unit tests pass; fixture run completes; pins ok; with a count file of a third library placed in the fixture's counts folder, the count table is byte-identical to the pinned table.
 - [2026-12-31 Thu] v3.0.0. The fragment BED holds every read pair of the filtered BAM.
   - [2026-12-31 Thu] The fragment BED has one row for each read pair in the filtered BAM. =bedtools bamtobed -bedpe= joins two records only when they are next to each other in the BAM, and since commit 02c06ec (2026-03-12) the filtered BAM has been coordinate-sorted, so a pair with another read between its two reads gave no row. The loss grew with sequencing depth and with fragment length. The BAM-to-fragment-BED script now places the two reads of each pair next to each other with =samtools collate=, drops a read whose mate is absent from the BAM, and sorts the rows by chromosome, start, and end. On the chr22 fixture lib001 gives 2,297 rows for its 2,297 pairs (1,839 rows before) and lib002 gives 2,089 rows for its 2,089 pairs (1,650 before). The outputs computed from the fragment BED change (length histograms, GC steps, bin counts, ratios, arm z-scores, and NMF length features), and the end-motif outputs do not. Fragment BEDs written by v1.0.0, v2.0.0, and any commit from 02c06ec on hold a subset of the read pairs. Verified: 54 unit tests pass; fixture run completes; pins ok.
   - [2026-12-31 Thu] Unit tests added for the fragment BED, the bin counts, the length histograms, the ratios, the motif diversity score, the GC steps and the config schema (7 files, 31 tests). The schema rejects a healthy library listed twice.
@@ -2098,15 +2099,13 @@ rule frag_count_merge:
         1
     output:
         tsv = f"{D_FRAG}/frags/{{ref_name}}.frag_counts.tsv",
-    params:
-        counts_dir = f"{D_FRAG}/counts",
     shell:
         """
         exec &>> "{log.cmd}"
         echo "[count_merge] $(date) ref={wildcards.ref_name}"
 
         bash {R_FRAG}/scripts/count_merge.sh \
-          "{params.counts_dir}" "{output.tsv}"
+          "{output.tsv}" {input.counts:q}
         """
 #+end_src
 
@@ -2115,24 +2114,37 @@ rule frag_count_merge:
 set -euo pipefail
 
 # count_merge.sh
-# Merge the *.tmp fragment count files of <counts_dir> into a single TSV. A
-# count file left in <counts_dir> by an earlier run is merged too.
+# Merge the named fragment count files into a single TSV. Other count files in
+# the same folder are not read. Rows follow the file names in byte order, so
+# the table does not depend on the order of the arguments.
 # Expects filenames: {library_id}.{ref_name}.cnt_{length}.tmp
-# Usage: count_merge.sh <counts_dir> <output.tsv>
+# Usage: count_merge.sh <output.tsv> <count_file>...
 
-counts_dir="${1}"
-out_tsv="${2}"
+if [ "$#" -lt 2 ]; then
+    echo "Usage: count_merge.sh <output.tsv> <count_file>..." >&2
+    exit 2
+fi
+
+out_tsv="${1}"
+shift
+
+for file in "$@"; do
+    if [ ! -f "$file" ]; then
+        echo "[count_merge] ERROR: count file not found: $file" >&2
+        exit 1
+    fi
+done
 
 echo -e "library\tlen_class\tchr\tstart\tend\tgc\tcount" > "$out_tsv"
 
-for file in "${counts_dir}"/*.tmp; do
+while IFS= read -r file; do
     base=$(basename "$file" .tmp)
     # Parse library_id and len_class from filename: lib001.chr22.cnt_short
     library_id="${base%%.*}"
     len_class="${base##*.cnt_}"
     awk -v lib="$library_id" -v lc="$len_class" \
         'BEGIN{OFS="\t"} {print lib, lc, $0}' "$file" >> "$out_tsv"
-done
+done < <(printf '%s\n' "$@" | LC_ALL=C sort)
 #+end_src
 
 **** Ratio normalization
@@ -5118,7 +5130,7 @@ def test_bam_without_reads_fails(tmp_path):
     assert "zero reads" in res.stderr
 #+end_src
 
-The bin-count tests run the length-split script on fragments of 99, 100, 150, 151, 220, and 221 bp and assert that the short file holds 100 and 150 and the long file 151 and 220. They run the bin-count script on three bins and three fragments that each lie inside one bin, and the merge script on the count files of two libraries.
+The bin-count tests run the length-split script on fragments of 99, 100, 150, 151, 220, and 221 bp and assert that the short file holds 100 and 150 and the long file 151 and 220. They run the bin-count script on three bins and three fragments that each lie inside one bin, and the merge script on the count files of two libraries, with a third library's count file in the same folder that the merged table leaves out.
 
 #+begin_src python :tangle ./tests/unit/test_window_counts.py :mkdirp yes
 """Known-answer tests for the DELFI count scripts: scripts/frag_window_sum.sh,
@@ -5172,25 +5184,67 @@ def test_fragments_are_counted_in_their_bin(tmp_path):
     )
 
 
-def test_merge_labels_each_row_with_library_and_length_class(tmp_path):
+MERGE_HEADER = "library\tlen_class\tchr\tstart\tend\tgc\tcount"
+MERGED_ROWS = [
+    "libA\tlong\tchrT\t0\t1000\t0.41\t7",
+    "libA\tshort\tchrT\t0\t1000\t0.41\t3",
+    "libB\tlong\tchrT\t0\t1000\t0.41\t8",
+    "libB\tshort\tchrT\t0\t1000\t0.41\t4",
+]
+
+
+def write_counts(tmp_path):
+    """The count files of libraries libA and libB, in one folder."""
     counts = tmp_path / "counts"
     counts.mkdir()
-    (counts / "libA.chrT.cnt_short.tmp").write_text("chrT\t0\t1000\t0.41\t3\n")
-    (counts / "libA.chrT.cnt_long.tmp").write_text("chrT\t0\t1000\t0.41\t7\n")
-    (counts / "libB.chrT.cnt_short.tmp").write_text("chrT\t0\t1000\t0.41\t4\n")
-    (counts / "libB.chrT.cnt_long.tmp").write_text("chrT\t0\t1000\t0.41\t8\n")
-    out = tmp_path / "frag_counts.tsv"
-    subprocess.run(
-        ["bash", str(SCRIPTS / "count_merge.sh"), str(counts), str(out)], check=True
+    values = {("libA", "short"): 3, ("libA", "long"): 7, ("libB", "short"): 4, ("libB", "long"): 8}
+    files = []
+    for (lib, length), n in values.items():
+        path = counts / f"{lib}.chrT.cnt_{length}.tmp"
+        path.write_text(f"chrT\t0\t1000\t0.41\t{n}\n")
+        files.append(path)
+    return counts, files
+
+
+def merge(out, files):
+    return subprocess.run(
+        ["bash", str(SCRIPTS / "count_merge.sh"), str(out), *map(str, files)],
+        capture_output=True,
+        text=True,
     )
-    lines = out.read_text().splitlines()
-    assert lines[0] == "library\tlen_class\tchr\tstart\tend\tgc\tcount"
-    assert sorted(lines[1:]) == [
-        "libA\tlong\tchrT\t0\t1000\t0.41\t7",
-        "libA\tshort\tchrT\t0\t1000\t0.41\t3",
-        "libB\tlong\tchrT\t0\t1000\t0.41\t8",
-        "libB\tshort\tchrT\t0\t1000\t0.41\t4",
-    ]
+
+
+def test_merge_labels_each_row_with_library_and_length_class(tmp_path):
+    _, files = write_counts(tmp_path)
+    out = tmp_path / "frag_counts.tsv"
+    res = merge(out, files)
+    assert res.returncode == 0, res.stderr
+    assert out.read_text().splitlines() == [MERGE_HEADER] + MERGED_ROWS
+
+
+def test_merge_rows_do_not_depend_on_the_order_of_the_files(tmp_path):
+    _, files = write_counts(tmp_path)
+    out = tmp_path / "frag_counts.tsv"
+    res = merge(out, files[::-1])
+    assert res.returncode == 0, res.stderr
+    assert out.read_text().splitlines() == [MERGE_HEADER] + MERGED_ROWS
+
+
+def test_merge_leaves_out_a_count_file_that_was_not_named(tmp_path):
+    # A count file of a library from an earlier run, in the same folder.
+    counts, files = write_counts(tmp_path)
+    (counts / "libC.chrT.cnt_short.tmp").write_text("chrT\t0\t1000\t0.41\t99\n")
+    out = tmp_path / "frag_counts.tsv"
+    res = merge(out, files)
+    assert res.returncode == 0, res.stderr
+    assert out.read_text().splitlines() == [MERGE_HEADER] + MERGED_ROWS
+
+
+def test_merge_fails_on_a_named_count_file_that_is_absent(tmp_path):
+    counts, files = write_counts(tmp_path)
+    res = merge(tmp_path / "frag_counts.tsv", files + [counts / "libD.chrT.cnt_short.tmp"])
+    assert res.returncode != 0
+    assert "libD.chrT.cnt_short.tmp" in res.stderr
 #+end_src
 
 The length-histogram tests give [[file:scripts/frag_length_hist.R][=scripts/frag_length_hist.R=]] six fragments and the range 30 to 35 bp, and assert the count at each length with zeros filled in and the two fragments outside the range left out. They give [[file:scripts/frag_length_freq_matrix.R][=scripts/frag_length_freq_matrix.R=]] the histograms of two libraries and assert the count matrix and the frequencies, which sum to 1 per library.

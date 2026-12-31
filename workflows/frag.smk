@@ -442,15 +442,13 @@ rule frag_count_merge:
         1
     output:
         tsv = f"{D_FRAG}/frags/{{ref_name}}.frag_counts.tsv",
-    params:
-        counts_dir = f"{D_FRAG}/counts",
     shell:
         """
         exec &>> "{log.cmd}"
         echo "[count_merge] $(date) ref={wildcards.ref_name}"
 
         bash {R_FRAG}/scripts/count_merge.sh \
-          "{params.counts_dir}" "{output.tsv}"
+          "{output.tsv}" {input.counts:q}
         """
 rule frag_ratio_normalize:
     message:
