@@ -39,3 +39,33 @@ def test_heatmap_is_drawn_when_every_z_score_is_missing(tmp_path):
     assert res.returncode == 0, res.stderr
     assert pdf.read_bytes().startswith(b"%PDF")
     assert "Warning" not in res.stderr
+
+
+def test_length_overlay_is_drawn_from_a_frequency_matrix(tmp_path):
+    csv, pdf = tmp_path / "freq.csv", tmp_path / "overlay.pdf"
+    csv.write_text('"","150","160","170"\n"libA",0.2,0.5,0.3\n"libB",0.4,0.4,0.2\n')
+    res = subprocess.run(
+        ["Rscript", str(SCRIPTS / "plot_frag_length_overlay.R"), str(csv), str(pdf)],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    assert pdf.read_bytes().startswith(b"%PDF")
+
+
+def test_ratio_profile_is_drawn_from_a_ratio_table(tmp_path):
+    tsv, pdf = tmp_path / "ratios.tsv", tmp_path / "profile.pdf"
+    rows = ["library\tchr\tstart\tend\tfract\tratio.centered"]
+    for lib, shift in (("libA", 0.0), ("libB", 0.02)):
+        for i in range(4):
+            rows.append(
+                f"{lib}\tchr1\t{i * 5000000}\t{(i + 1) * 5000000}\t{0.7 + shift}\t{0.01 * i - shift}"
+            )
+    tsv.write_text("\n".join(rows) + "\n")
+    res = subprocess.run(
+        ["Rscript", str(SCRIPTS / "plot_ratio_profile.R"), str(tsv), str(pdf)],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    assert pdf.read_bytes().startswith(b"%PDF")

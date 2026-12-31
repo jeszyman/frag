@@ -124,6 +124,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] Known-answer unit tests for the alignment filter, the contig-name check, the arm z-scores, the length-profile and end-motif decompositions, and the fragment-length and ratio plots, which had none. No script changes. One test is marked as an expected failure: a library mixed half and half from two end-motif profiles is reported as about 32% and 68%, because the percentages follow the scale of the fitted components.
   - [2026-12-31 Thu] Six corrections that change no output. The healthy GC summary and the length matrix scripts take each input file as its own argument, where the rule joined the paths into one argument that broke on a path with a space. The length histogram script stops on a range whose start is above its end. The arm z-score rule removes its temporary file when the shell exits. The arm z-score heatmap uses the scale -1 to 1 when no z-score is present, where it took -Inf as its limit. The wrappers read the required key =healthy_libraries= without a default, and their symlink rule writes a log. Verified: 79 unit tests pass; fixture run completes; pins ok.
   - [2026-12-31 Thu] The conda environment lists what the repository uses and a lock file fixes its builds. FastQC, which no rule ran, is removed. =wget= and =file=, which the test-data script and the index rule call, are added. Python, R, numpy, and dplyr are pinned at the versions the environment already resolved to, so no package of the earlier environment changes version. The lock file lists the 345 package builds on 64-bit Linux. Verified: 73 unit tests pass and the fixture run from empty outputs completes with pins ok in an environment built from the lock file.
   - [2026-12-31 Thu] The aligned BAM carries one read group per library (ID, SM, and LB are the library ID), where it carried none. The reads marked duplicate and the fragment tables are unchanged. The index rule reserves 1 thread where it reserved 50, since =bwa index= and =samtools faidx= each run on one thread and the 50 kept the other jobs of a run waiting until the index was built. Log and benchmark files are named for their rule, with the suffix =.tsv= for a benchmark, which renames the two files of the index rule and three =.benchmark.txt= files. Verified: 70 unit tests pass; fixture run completes; pins ok; the three fixture libraries hold 2,578, 3,161, and 2,335 reads marked duplicate before and after.
@@ -5853,6 +5854,408 @@ def test_heatmap_is_drawn_when_every_z_score_is_missing(tmp_path):
     assert res.returncode == 0, res.stderr
     assert pdf.read_bytes().startswith(b"%PDF")
     assert "Warning" not in res.stderr
+
+
+def test_length_overlay_is_drawn_from_a_frequency_matrix(tmp_path):
+    csv, pdf = tmp_path / "freq.csv", tmp_path / "overlay.pdf"
+    csv.write_text('"","150","160","170"\n"libA",0.2,0.5,0.3\n"libB",0.4,0.4,0.2\n')
+    res = subprocess.run(
+        ["Rscript", str(SCRIPTS / "plot_frag_length_overlay.R"), str(csv), str(pdf)],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    assert pdf.read_bytes().startswith(b"%PDF")
+
+
+def test_ratio_profile_is_drawn_from_a_ratio_table(tmp_path):
+    tsv, pdf = tmp_path / "ratios.tsv", tmp_path / "profile.pdf"
+    rows = ["library\tchr\tstart\tend\tfract\tratio.centered"]
+    for lib, shift in (("libA", 0.0), ("libB", 0.02)):
+        for i in range(4):
+            rows.append(
+                f"{lib}\tchr1\t{i * 5000000}\t{(i + 1) * 5000000}\t{0.7 + shift}\t{0.01 * i - shift}"
+            )
+    tsv.write_text("\n".join(rows) + "\n")
+    res = subprocess.run(
+        ["Rscript", str(SCRIPTS / "plot_ratio_profile.R"), str(tsv), str(pdf)],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    assert pdf.read_bytes().startswith(b"%PDF")
+#+end_src
+
+Our frag alignment-filter tests run =scripts/filter_alignments.sh= on hand-written read pairs that cover each reason a read is dropped (outside the keep regions, mapping quality below 30, unmapped, secondary, supplementary, marked duplicate), and assert that the filtered BAM holds the remaining reads in coordinate order.
+
+#+begin_src python :tangle ./tests/unit/test_filter_alignments.py :mkdirp yes
+"""Known-answer tests for scripts/filter_alignments.sh.
+
+Hand-written SAM records on a 1 kb contig cover each reason a read is dropped:
+outside the keep regions, mapping quality below 30, unmapped, secondary,
+supplementary, and marked duplicate. A read whose mate is dropped stays in the
+filtered BAM; scripts/bam_to_frag_bed.sh leaves such a read out.
+"""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "filter_alignments.sh"
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("samtools"), reason="samtools must be on PATH"
+)
+
+
+def rec(name, flag, pos, mapq, mate_pos):
+    return f"{name}\t{flag}\tchrT\t{pos}\t{mapq}\t30M\t=\t{mate_pos}\t0\t*\t*"
+
+
+RECORDS = [
+    rec("kept", 99, 100, 60, 250),
+    rec("kept", 147, 250, 60, 100),
+    rec("duplicate", 99 + 1024, 110, 60, 260),
+    rec("duplicate", 147 + 1024, 260, 60, 110),
+    rec("low_mapq", 99, 120, 10, 270),
+    rec("low_mapq", 147, 270, 10, 120),
+    rec("outside", 99, 700, 60, 850),
+    rec("outside", 147, 850, 60, 700),
+    rec("secondary", 99 + 256, 130, 60, 280),
+    rec("supplementary", 99 + 2048, 140, 60, 290),
+    rec("one_mate", 99, 150, 60, 300),
+    rec("one_mate", 147, 300, 5, 150),
+    "unmapped\t77\t*\t0\t0\t*\t*\t0\t0\t*\t*",
+    "unmapped\t141\t*\t0\t0\t*\t*\t0\t0\t*\t*",
+]
+
+
+def run(tmp_path, keep_bed="chrT\t0\t600\n"):
+    sam = tmp_path / "in.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chrT\tLN:1000\n"
+        + "".join(line + "\n" for line in RECORDS)
+    )
+    bam = tmp_path / "in.bam"
+    subprocess.run(["samtools", "sort", "-o", str(bam), str(sam)], check=True)
+    subprocess.run(["samtools", "index", str(bam)], check=True)
+    bed = tmp_path / "keep.bed"
+    bed.write_text(keep_bed)
+    out = tmp_path / "out.bam"
+    res = subprocess.run(
+        ["bash", str(SCRIPT), str(bam), str(bed), "1", str(out)],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "TMPDIR": str(tmp_path)},
+    )
+    return res, out
+
+
+def test_filter_keeps_the_reads_that_pass_and_sorts_them_by_coordinate(tmp_path):
+    res, out = run(tmp_path)
+    assert res.returncode == 0, res.stderr
+    lines = subprocess.run(
+        ["samtools", "view", str(out)], check=True, capture_output=True, text=True
+    ).stdout.splitlines()
+    kept = [(line.split("\t")[0], int(line.split("\t")[3])) for line in lines]
+    assert kept == [("kept", 100), ("one_mate", 150), ("kept", 250)]
+    assert Path(str(out) + ".bai").is_file()
+
+
+def test_keep_regions_named_for_another_reference_fail(tmp_path):
+    res, _ = run(tmp_path, keep_bed="T\t0\t600\n")
+    assert res.returncode == 1
+    assert "share zero overlap" in res.stderr
+
+
+def test_a_filter_that_leaves_no_read_fails(tmp_path):
+    res, _ = run(tmp_path, keep_bed="chrT\t950\t1000\n")
+    assert res.returncode == 1
+    assert "contains zero reads after filtering" in res.stderr
+#+end_src
+
+Our frag identifier tests run =scripts/check_ids.sh= on a two-contig reference with a bin table, a blacklist, a cytoband table, and a BAM. A file whose contig names share none with the reference stops the check with a message that names the file.
+
+#+begin_src python :tangle ./tests/unit/test_check_ids.py :mkdirp yes
+"""Tests for scripts/check_ids.sh, the check that each input names its contigs
+as the reference does."""
+
+import gzip
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "check_ids.sh"
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("samtools"), reason="samtools must be on PATH"
+)
+
+
+def run(tmp_path, bins="chr1", blacklist="chr1", cytoband="chr1", bam="chr1"):
+    ref = tmp_path / "ref.fa"
+    ref.write_text(">chr1\nACGTACGTAC\n>chr2\nACGTACGTAC\n")
+    bins_tsv = tmp_path / "bins.tsv"
+    bins_tsv.write_text(f"chr\tstart\tend\tgc\n{bins}\t0\t10\t0.5\n")
+    blacklist_bed = tmp_path / "blacklist.bed.gz"
+    with gzip.open(blacklist_bed, "wt") as fh:
+        fh.write(f"{blacklist}\t0\t5\n")
+    cytoband_txt = tmp_path / "cytoband.txt"
+    cytoband_txt.write_text(f"{cytoband}\t0\t10\tp11\tgneg\n")
+    sam = tmp_path / "lib.sam"
+    sam.write_text(f"@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:{bam}\tLN:10\n")
+    bam_file = tmp_path / "lib.bam"
+    subprocess.run(["samtools", "view", "-b", "-o", str(bam_file), str(sam)], check=True)
+    sentinel = tmp_path / "checks" / "ids.ok"
+    res = subprocess.run(
+        [
+            "bash", str(SCRIPT), str(ref), str(bins_tsv), str(blacklist_bed),
+            str(cytoband_txt), str(sentinel), str(bam_file),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    return res, sentinel
+
+
+def test_inputs_that_name_a_subset_of_the_reference_contigs_pass(tmp_path):
+    res, sentinel = run(tmp_path)
+    assert res.returncode == 0, res.stderr
+    assert sentinel.is_file()
+
+
+@pytest.mark.parametrize(
+    "which, label",
+    [
+        ("bins", "delfi bins"),
+        ("blacklist", "blacklist"),
+        ("cytoband", "cytoband"),
+        ("bam", "lib.bam"),
+    ],
+)
+def test_an_input_with_no_reference_contig_stops_the_check(tmp_path, which, label):
+    res, sentinel = run(tmp_path, **{which: "1"})
+    assert res.returncode == 1
+    assert f"ERROR: check_ids: {label} has zero chrom overlap" in res.stderr
+    assert not sentinel.exists()
+#+end_src
+
+Our frag arm z-score tests give [[file:scripts/delfi_arm_zscores.R][=scripts/delfi_arm_zscores.R=]] three bins per library on chromosome 1 and compare the z-scores of the two arms with values computed in the test from the definition (the log2 count of a bin minus the median of its library, averaged per arm, then standardized against three healthy libraries).
+
+#+begin_src python :tangle ./tests/unit/test_arm_zscores.py :mkdirp yes
+"""Known-answer tests for scripts/delfi_arm_zscores.R.
+
+Each library has three bins on one chromosome: one on the p arm and two on the
+q arm. With fewer than four bins the script skips its LOESS GC correction, so
+the expected z-scores follow from the definition, computed here in Python:
+a bin's value is log2(count + 1) minus the library's median, an arm's value is
+the mean of its bins, and the z-score of an arm is its value minus the mean of
+the healthy libraries, divided by their sample SD. The script also subtracts
+one grand mean from all arm values, which cancels in the z-score.
+"""
+
+import math
+import shutil
+import statistics
+import subprocess
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "delfi_arm_zscores.R"
+# Total fragments per bin: (p arm, q arm, q arm).
+COUNTS = {
+    "H1": (40, 90, 150),
+    "H2": (120, 100, 60),
+    "H3": (75, 30, 200),
+    "T1": (300, 80, 45),
+}
+BINS = [(0, 50, "p"), (100, 150, "q"), (150, 200, "q")]
+HEALTHY = ["H1", "H2", "H3"]
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("Rscript"), reason="Rscript must be on PATH"
+)
+
+
+def expected_z():
+    arm_value = {}
+    for lib, counts in COUNTS.items():
+        logs = [math.log2(c + 1) for c in counts]
+        centered = [x - statistics.median(logs) for x in logs]
+        arm_value[lib] = {"p": centered[0], "q": (centered[1] + centered[2]) / 2}
+    z = {}
+    for arm in ("p", "q"):
+        healthy = [arm_value[lib][arm] for lib in HEALTHY]
+        mean, sd = statistics.mean(healthy), statistics.stdev(healthy)
+        for lib in COUNTS:
+            z[(lib, arm)] = (arm_value[lib][arm] - mean) / sd
+    return z
+
+
+def run(tmp_path, healthy, chrom="chr1"):
+    counts = tmp_path / "frag_counts.tsv"
+    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount"]
+    for lib, totals in COUNTS.items():
+        for (start, end, _arm), total in zip(BINS, totals):
+            # The script sums the short and long counts of a bin.
+            rows.append(f"{lib}\tshort\t{chrom}\t{start}\t{end}\t0.4\t10")
+            rows.append(f"{lib}\tlong\t{chrom}\t{start}\t{end}\t0.4\t{total - 10}")
+    counts.write_text("\n".join(rows) + "\n")
+    cytoband = tmp_path / "cytoband.txt"
+    cytoband.write_text(f"{chrom}\t0\t100\tp11\tgneg\n{chrom}\t100\t300\tq11\tgneg\n")
+    healthy_list = tmp_path / "healthy.txt"
+    healthy_list.write_text("".join(lib + "\n" for lib in healthy))
+    out = tmp_path / "arm_zscores.csv"
+    res = subprocess.run(
+        ["Rscript", str(SCRIPT), str(counts), str(cytoband), str(healthy_list), str(out)],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    return pd.read_csv(out, index_col=0)
+
+
+def test_z_scores_against_three_healthy_libraries(tmp_path):
+    z = run(tmp_path, healthy=HEALTHY)
+    assert sorted(z.columns) == ["chr1_p", "chr1_q"]
+    assert sorted(z.index) == sorted(COUNTS)
+    for (lib, arm), value in expected_z().items():
+        assert z.loc[lib, f"chr1_{arm}"] == pytest.approx(value, abs=1e-9)
+
+
+def test_one_healthy_library_gives_missing_z_scores(tmp_path):
+    # The SD of one value is undefined, so no z-score can be computed.
+    z = run(tmp_path, healthy=["H1"])
+    assert z.isna().all().all()
+
+
+def test_the_p_arm_of_an_acrocentric_chromosome_is_left_out(tmp_path):
+    z = run(tmp_path, healthy=HEALTHY, chrom="chr13")
+    assert list(z.columns) == ["chr13_q"]
+#+end_src
+
+Our frag decomposition tests give [[file:scripts/frag_nmf_length_features.py][=scripts/frag_nmf_length_features.py=]] and [[file:scripts/frag_fprofiles.py][=scripts/frag_fprofiles.py=]] four libraries built as known mixtures of two profiles that share no length or motif, and assert that the two components are the two profiles and that a library made of one profile loads on one component.
+
+#+begin_src python :tangle ./tests/unit/test_decompositions.py :mkdirp yes
+"""Known-answer tests for scripts/frag_nmf_length_features.py and
+scripts/frag_fprofiles.py.
+
+Four libraries are mixtures of two profiles that share no length (or motif):
+libA is profile 1, libB is profile 2, libC is half of each, and libD is a
+quarter of profile 1 and three quarters of profile 2. A two-component
+decomposition of such data has one solution up to the order and the scale of
+the components.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+MIX = {"libA": (1, 0), "libB": (0, 1), "libC": (0.5, 0.5), "libD": (0.25, 0.75)}
+LENGTHS = [str(n) for n in (100, 101, 102, 103, 104, 160, 161, 162, 163, 164)]
+LENGTH_1 = np.array([0.1, 0.2, 0.4, 0.2, 0.1, 0, 0, 0, 0, 0])
+LENGTH_2 = np.array([0, 0, 0, 0, 0, 0.3, 0.3, 0.2, 0.1, 0.1])
+MOTIFS = ["AAAA", "AAAC", "AAAG", "CCCA", "CCCC", "CCCG"]
+MOTIF_1 = np.array([50, 30, 20, 0, 0, 0.0])
+MOTIF_2 = np.array([0, 0, 0, 10, 30, 60.0])
+
+
+def nmf(tmp_path):
+    freq = pd.DataFrame({lib: a * LENGTH_1 + b * LENGTH_2 for lib, (a, b) in MIX.items()}).T
+    freq.columns = LENGTHS
+    freq_csv = tmp_path / "freq.csv"
+    freq.to_csv(freq_csv)
+    w_csv, h_csv = tmp_path / "W.csv", tmp_path / "H.csv"
+    subprocess.run(
+        [sys.executable, str(SCRIPTS / "frag_nmf_length_features.py"),
+         str(freq_csv), "2", str(w_csv), str(h_csv)],
+        check=True,
+    )
+    return freq, pd.read_csv(w_csv, index_col=0), pd.read_csv(h_csv, index_col=0)
+
+
+def fprofiles(tmp_path, n_components=2):
+    table = pd.DataFrame({"motif": MOTIFS})
+    for lib, (a, b) in MIX.items():
+        table[lib] = a * MOTIF_1 + b * MOTIF_2
+    motif_tsv = tmp_path / "motifs.tsv"
+    table.to_csv(motif_tsv, sep="\t", index=False)
+    fprof_tsv, per_tsv = tmp_path / "fprofiles.tsv", tmp_path / "motif_per_fprofile.tsv"
+    subprocess.run(
+        [sys.executable, str(SCRIPTS / "frag_fprofiles.py"),
+         str(motif_tsv), str(n_components), str(fprof_tsv), str(per_tsv)],
+        check=True,
+    )
+    return (
+        pd.read_csv(fprof_tsv, sep="\t", index_col=0),
+        pd.read_csv(per_tsv, sep="\t", index_col=0),
+    )
+
+
+def test_nmf_components_are_the_two_length_profiles(tmp_path):
+    freq, w, h = nmf(tmp_path)
+    assert list(w.index) == list(MIX) and list(w.columns) == ["nmf_1", "nmf_2"]
+    assert list(h.index) == ["nmf_1", "nmf_2"] and list(h.columns) == LENGTHS
+    assert np.abs(w.values @ h.values - freq.values).max() < 1e-6
+    shapes = h.div(h.sum(axis=1), axis=0).values
+    first = 0 if shapes[0, :5].sum() > 0.5 else 1
+    assert shapes[first] == pytest.approx(LENGTH_1, abs=1e-6)
+    assert shapes[1 - first] == pytest.approx(LENGTH_2, abs=1e-6)
+
+
+def test_nmf_loads_a_one_profile_library_on_one_component(tmp_path):
+    _, w, _ = nmf(tmp_path)
+    for lib in ("libA", "libB"):
+        assert w.loc[lib].min() == pytest.approx(0, abs=1e-6)
+        assert w.loc[lib].max() > 0.1
+
+
+def test_fprofiles_are_the_two_motif_profiles(tmp_path):
+    fprof, per = fprofiles(tmp_path)
+    assert list(fprof.index) == ["fprof1", "fprof2"] and list(fprof.columns) == list(MIX)
+    assert list(per.columns) == MOTIFS
+    assert per.sum(axis=1).tolist() == pytest.approx([1, 1])
+    first = 0 if per.iloc[0, :3].sum() > 0.5 else 1
+    assert per.iloc[first].values == pytest.approx(MOTIF_1 / 100, abs=1e-4)
+    assert per.iloc[1 - first].values == pytest.approx(MOTIF_2 / 100, abs=1e-4)
+
+
+def test_fprofile_percentages_sum_to_100_and_a_one_profile_library_is_100(tmp_path):
+    fprof, _ = fprofiles(tmp_path)
+    assert fprof.sum(axis=0).tolist() == pytest.approx([100] * 4)
+    assert sorted(fprof["libA"].round(3)) == [0, 100]
+    assert sorted(fprof["libB"].round(3)) == [0, 100]
+
+
+def test_more_components_than_libraries_are_reduced_to_the_library_count(tmp_path):
+    fprof, per = fprofiles(tmp_path, n_components=6)
+    assert len(fprof) == len(per) == 4
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="The percentages follow the scale of the NMF components. The half-and-half "
+    "library reports about 32% and 68%. Whether each profile is scaled to sum to 1 "
+    "before the per-library fit is an open method decision.",
+)
+def test_a_half_and_half_library_reports_half_for_each_profile(tmp_path):
+    fprof, _ = fprofiles(tmp_path)
+    assert fprof["libC"].tolist() == pytest.approx([50, 50], abs=0.5)
 #+end_src
 
 The ratio tests give [[file:scripts/make_ratios.R][=scripts/make_ratios.R=]] short and long counts of two libraries in two bins and assert the short/long ratio and its value centered within the library. They give [[file:scripts/ratio_row_normalize.R][=scripts/ratio_row_normalize.R=]] ratios of 1, 2, 3 and 2, 4, 6 in three bins, which both become -1, 0, 1, with a chrX bin and a bin that one library lacks, which are dropped.
