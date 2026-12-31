@@ -70,7 +70,7 @@ properties:
     additionalProperties: false
     properties:
       start: {type: integer, minimum: 0, description: shortest fragment length in the histograms (bp)}
-      end: {type: integer, minimum: 1, description: longest fragment length in the histograms (bp)}
+      end: {type: integer, minimum: 1, maximum: 1000, description: longest fragment length in the histograms (bp); the fragment BED holds none longer than 1000}
   nmf:
     type: object
     additionalProperties: false

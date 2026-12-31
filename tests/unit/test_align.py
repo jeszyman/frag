@@ -6,6 +6,7 @@ copies are duplicates of one molecule, and samtools markdup must flag exactly
 one copy (both of its reads).
 """
 
+import os
 import random
 import shutil
 import subprocess
@@ -33,7 +34,7 @@ def fastq(name, seq):
     return f"@{name}\n{seq}\n+\n{'I' * len(seq)}\n"
 
 
-def align(tmp_path, library_id="libA"):
+def align(tmp_path, library_id="libA", threads=2):
     fa = tmp_path / "ref.fa"
     fa.write_text(">chrT\n" + REF + "\n")
     subprocess.run(["bwa", "index", str(fa)], check=True, capture_output=True)
@@ -45,7 +46,16 @@ def align(tmp_path, library_id="libA"):
             f2.write(fastq(name, frag[-READ_LEN:].translate(COMPLEMENT)[::-1]))
     bam = tmp_path / "out.bam"
     res = subprocess.run(
-        ["bash", str(SCRIPT), str(fa), str(r1), str(r2), str(bam), "2", library_id],
+        [
+            "bash",
+            str(SCRIPT),
+            str(fa),
+            str(r1),
+            str(r2),
+            str(bam),
+            str(threads),
+            library_id,
+        ],
         capture_output=True,
         text=True,
     )
@@ -93,6 +103,43 @@ def test_every_read_carries_the_read_group_of_its_library(tmp_path):
     recs = records(bam)
     assert len(recs) == 2 * (len(PAIRS) + len(DUPLICATES))
     assert all("RG:Z:libA" in rec[11:] for rec in recs)
+
+
+def logged_calls(tmp_path, monkeypatch, threads):
+    """Command lines of bwa and samtools in one alignment with a thread budget."""
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    log = tmp_path / "calls.log"
+    for tool in ("bwa", "samtools"):
+        shim = shims / tool
+        shim.write_text(
+            f'#!/usr/bin/env bash\necho "{tool} $*" >> "{log}"\n'
+            f'exec "{shutil.which(tool)}" "$@"\n'
+        )
+        shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shims}:{os.environ['PATH']}")
+    res, _ = align(tmp_path, threads=threads)
+    assert res.returncode == 0, res.stderr
+    return [line.split() for line in log.read_text().splitlines()]
+
+
+def option(call, flag):
+    return int(call[call.index(flag) + 1])
+
+
+@pytest.mark.parametrize("threads", [8, 25])
+def test_batch_size_is_fixed_and_the_pipe_stays_within_its_threads(
+    tmp_path, monkeypatch, threads
+):
+    calls = logged_calls(tmp_path, monkeypatch, threads)
+    mem = next(c for c in calls if c[:2] == ["bwa", "mem"])
+    # Without -K the batch grows with -t, and so can the insert size estimate.
+    assert option(mem, "-K") == 100_000_000
+    stages = [c for c in calls if c[1] in ("fixmate", "sort", "markdup")]
+    assert len(stages) == 3
+    # samtools -@ counts the threads beyond the main one.
+    used = option(mem, "-t") + sum(1 + option(c, "-@") for c in stages)
+    assert used == threads
 
 
 def test_a_call_without_the_library_id_fails(tmp_path):

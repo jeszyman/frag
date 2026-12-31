@@ -308,6 +308,7 @@ rule frag_gc_distro:
     input:
         script = f"{R_FRAG}/scripts/gc_distro.R",
         checks = f"{R_FRAG}/scripts/frag_checks.R",
+        gc = f"{R_FRAG}/scripts/frag_gc.R",
         bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.frag.bed",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_gc_distro.log",
@@ -358,33 +359,35 @@ rule frag_healthy_gc:
         Rscript {input.script} \
           "{output.rds}" {input.csvs:q}
         """
-rule frag_gc_sample:
+rule frag_gc_weight:
     message:
-        "Resample fragments by healthy GC proportions"
+        "Weight fragments toward the healthy GC distribution"
     conda:
         CONDA_FRAG
     input:
-        script = f"{R_FRAG}/scripts/sample_frags_by_gc.R",
+        script = f"{R_FRAG}/scripts/weight_frags_by_gc.R",
         checks = f"{R_FRAG}/scripts/frag_checks.R",
+        gc = f"{R_FRAG}/scripts/frag_gc.R",
         frag_bed    = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.frag.bed",
+        distro      = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.gc_distro.csv",
         healthy_med = f"{D_FRAG}/frags/{{ref_name}}.healthy_med.rds",
     log:
-        cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_gc_sample.log",
+        cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_gc_weight.log",
     benchmark:
-        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_gc_sample.tsv"
+        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_gc_weight.tsv"
     resources:
         concurrency = 10,
     threads:
         1
     output:
-        bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.sampled_frag.bed",
+        bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.weighted_frag.bed",
     shell:
         """
         exec &>> "{log.cmd}"
-        echo "[gc_sample] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
+        echo "[gc_weight] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
 
         Rscript {input.script} \
-          "{input.healthy_med}" "{input.frag_bed}" "{output.bed}"
+          "{input.healthy_med}" "{input.distro}" "{input.frag_bed}" "{output.bed}"
         """
 rule frag_window_sum:
     message:
@@ -393,7 +396,7 @@ rule frag_window_sum:
         CONDA_FRAG
     input:
         script = f"{R_FRAG}/scripts/frag_window_sum.sh",
-        bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.sampled_frag.bed",
+        bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.weighted_frag.bed",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_window_sum.log",
     benchmark:

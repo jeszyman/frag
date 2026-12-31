@@ -185,9 +185,9 @@ rule all:
             f"{D_FRAG}/frags/{{ref_name}}.healthy_med.rds",
             ref_name=frag_ref_names,
         ),
-        # Sampled fragment BEDs
+        # GC-weighted fragment BEDs
         expand(
-            f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.sampled_frag.bed",
+            f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.weighted_frag.bed",
             library_id=FRAG_LIBRARY_IDS,
             ref_name=frag_ref_names,
         ),

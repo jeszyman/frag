@@ -8,6 +8,8 @@ set -euo pipefail
 # first puts the two reads of each pair next to each other. A read whose mate
 # is absent from the BAM is dropped before bedtools: as the last record it
 # would give a false row built from the pair before it.
+# A fragment runs from the smaller start to the larger end of its two reads,
+# whichever read comes first, and a fragment longer than max_len is dropped.
 # Output columns: chr, start, end, gc_fraction, fragment_length, sorted by
 # chr, start, end so the rows do not depend on the order collate writes.
 # Usage: bam_to_frag_bed.sh <in.bam> <ref.fa> <out.bed>
@@ -15,6 +17,9 @@ set -euo pipefail
 input_bam="$1"
 params_fasta="$2"
 output_frag_bed="$3"
+
+# Longest fragment kept (bp). config.schema.yaml holds length_hist.end to it.
+max_len=1000
 
 # Precondition: input BAM must contain reads. A header-only BAM propagates
 # silently through bedtools bamtobed and produces an empty frag.bed that
@@ -54,9 +59,12 @@ samtools collate -O -u "$input_bam" "$tmp_dir/collate" \
       {held = $0; held_name = $1}' \
   | samtools view -u - \
   | bedtools bamtobed -bedpe -i stdin \
-  | awk '$1==$4 {print $0}' \
-  | awk '$2 < $6 {print $0}' \
-  | awk -v OFS='\t' '{print $1,$2,$6}' \
+  | awk -F'\t' -v OFS='\t' -v max_len="$max_len" '
+      $1 == $4 {
+        start = ($2 < $5) ? $2 : $5
+        end = ($3 > $6) ? $3 : $6
+        if (end - start <= max_len) print $1, start, end
+      }' \
   | bedtools nuc -fi "$params_fasta" -bed stdin \
   | awk -v OFS='\t' '{print $1,$2,$3,$5,$12}' \
   | sed '1d' \

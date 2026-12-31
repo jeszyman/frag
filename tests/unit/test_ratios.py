@@ -22,15 +22,15 @@ def rscript(name, *args):
 def test_ratio_is_short_over_long_centered_within_each_library(tmp_path):
     counts = tmp_path / "chrT.frag_counts.tsv"
     counts.write_text(
-        "library\tlen_class\tchr\tstart\tend\tgc\tcount\n"
-        "libA\tshort\tchr1\t0\t100\t0.41\t10\n"
-        "libA\tlong\tchr1\t0\t100\t0.41\t20\n"
-        "libA\tshort\tchr1\t100\t200\t0.45\t30\n"
-        "libA\tlong\tchr1\t100\t200\t0.45\t20\n"
-        "libB\tshort\tchr1\t0\t100\t0.41\t5\n"
-        "libB\tlong\tchr1\t0\t100\t0.41\t10\n"
-        "libB\tshort\tchr1\t100\t200\t0.45\t5\n"
-        "libB\tlong\tchr1\t100\t200\t0.45\t20\n"
+        "library\tlen_class\tchr\tstart\tend\tgc\tcount\tcount_raw\n"
+        "libA\tshort\tchr1\t0\t100\t0.41\t10\t99\n"
+        "libA\tlong\tchr1\t0\t100\t0.41\t20\t99\n"
+        "libA\tshort\tchr1\t100\t200\t0.45\t30\t99\n"
+        "libA\tlong\tchr1\t100\t200\t0.45\t20\t99\n"
+        "libB\tshort\tchr1\t0\t100\t0.41\t5\t99\n"
+        "libB\tlong\tchr1\t0\t100\t0.41\t10\t99\n"
+        "libB\tshort\tchr1\t100\t200\t0.45\t5\t99\n"
+        "libB\tlong\tchr1\t100\t200\t0.45\t20\t99\n"
     )
     out = tmp_path / "chrT.ratios.tsv"
     rscript("make_ratios.R", counts, out)
@@ -54,12 +54,12 @@ def test_ratio_is_short_over_long_centered_within_each_library(tmp_path):
 
 
 def test_a_bin_without_long_fragments_has_no_ratio_and_spares_the_others(tmp_path):
-    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount"]
+    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount\tcount_raw"]
     # Short and long counts per bin; bin 3 has 0/0 and bin 4 has 5/0.
     for i, (short, long) in enumerate(((10, 20), (30, 20), (0, 0), (5, 0))):
         for len_class, n in (("short", short), ("long", long)):
             rows.append(
-                f"libA\t{len_class}\tchr1\t{i * 100}\t{i * 100 + 100}\t0.4\t{n}"
+                f"libA\t{len_class}\tchr1\t{i * 100}\t{i * 100 + 100}\t0.4\t{n}\t{n}"
             )
     counts = tmp_path / "chrT.frag_counts.tsv"
     counts.write_text("\n".join(rows) + "\n")

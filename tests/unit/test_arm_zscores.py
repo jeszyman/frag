@@ -52,12 +52,15 @@ def expected_z():
 
 def run(tmp_path, healthy, chrom="chr1"):
     counts = tmp_path / "frag_counts.tsv"
-    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount"]
+    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount\tcount_raw"]
     for lib, totals in COUNTS.items():
         for (start, end, _arm), total in zip(BINS, totals):
-            # The script sums the short and long counts of a bin.
-            rows.append(f"{lib}\tshort\t{chrom}\t{start}\t{end}\t0.4\t10")
-            rows.append(f"{lib}\tlong\t{chrom}\t{start}\t{end}\t0.4\t{total - 10}")
+            # The script sums the short and long numbers of fragments of a bin
+            # (count_raw). The GC-weighted counts (count) must not be read.
+            rows.append(f"{lib}\tshort\t{chrom}\t{start}\t{end}\t0.4\t{start + 7}\t10")
+            rows.append(
+                f"{lib}\tlong\t{chrom}\t{start}\t{end}\t0.4\t{end + 3}\t{total - 10}"
+            )
     counts.write_text("\n".join(rows) + "\n")
     cytoband = tmp_path / "cytoband.txt"
     cytoband.write_text(f"{chrom}\t0\t100\tp11\tgneg\n{chrom}\t100\t300\tq11\tgneg\n")

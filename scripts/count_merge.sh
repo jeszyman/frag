@@ -23,7 +23,7 @@ for file in "$@"; do
     fi
 done
 
-echo -e "library\tlen_class\tchr\tstart\tend\tgc\tcount" > "$out_tsv"
+echo -e "library\tlen_class\tchr\tstart\tend\tgc\tcount\tcount_raw" > "$out_tsv"
 
 while IFS= read -r file; do
     base=$(basename "$file" .tmp)

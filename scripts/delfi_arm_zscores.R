@@ -47,13 +47,14 @@ acro_chroms   <- setdiff(autosomes, noacro_chroms)
 # SECTION: WORK FUNCTIONS
 # =============================================================================
 
-#' Sum short + long counts to a total per bin.
-#' @param counts Tibble (library, chr, start, end, gc, count).
+#' Sum the short and long numbers of fragments (count_raw) per bin. The
+#' GC-corrected count is not read: loess_correct() corrects for GC here.
+#' @param counts Tibble (library, chr, start, end, gc, count_raw).
 #' @return Tibble of per-bin total counts.
 summarize_bin_counts <- function(counts) {
   counts %>%
     group_by(library, chr, start, end, gc) %>%
-    summarize(count = sum(count), .groups = "drop")
+    summarize(count = sum(count_raw), .groups = "drop")
 }
 
 #' Build non-acrocentric arm boundaries (wide) from cytobands.

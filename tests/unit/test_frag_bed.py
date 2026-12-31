@@ -1,6 +1,6 @@
 """Known-answer tests for scripts/bam_to_frag_bed.sh.
 
-A 400 bp synthetic contig and hand-written SAM records give the expected
+A 2.4 kb synthetic contig and hand-written SAM records give the expected
 fragment rows: chr, start, end (0-based, half-open), GC fraction and length.
 The expected GC fraction is counted here from the contig slice, independent of
 the script's bedtools route. The BAM is coordinate-sorted and indexed, as
@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "bam_to_frag_bed.sh"
 READ_LEN = 30
 _RNG = random.Random(11)
-REF = "".join(_RNG.choice("ACGT") for _ in range(400))
+REF = "".join(_RNG.choice("ACGT") for _ in range(2400))
 
 pytestmark = pytest.mark.skipif(
     not (shutil.which("samtools") and shutil.which("bedtools")),
@@ -48,7 +48,7 @@ def run(tmp_path, sam_lines):
     subprocess.run(["samtools", "faidx", str(fa)], check=True)
     sam = tmp_path / "in.sam"
     sam.write_text(
-        "@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chrT\tLN:400\n"
+        "@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chrT\tLN:2400\n"
         + "".join(line + "\n" for line in sam_lines)
     )
     bam = tmp_path / "in.bam"
@@ -99,6 +99,28 @@ def test_no_row_for_a_read_whose_mate_is_absent(tmp_path):
     res, rows = run(tmp_path, pair("a", 11, 121) + pair("b", 201, 331) + lone)
     assert res.returncode == 0, res.stderr
     assert_rows(rows, [fragment(11, 121), fragment(201, 331)])
+
+
+@pytest.mark.parametrize("right", [11, 21])
+@pytest.mark.parametrize("short_first", [True, False])
+def test_the_fragment_ends_at_the_outer_end_of_the_pair(tmp_path, right, short_first):
+    # The read that starts second (or at the same base) is soft-clipped to 5
+    # bases and ends inside its mate, which ends at base 40.
+    long_flag, short_flag = (163, 83) if short_first else (99, 147)
+    sam = [
+        f"a\t{long_flag}\tchrT\t11\t60\t{READ_LEN}M\t=\t{right}\t0\t*\t*",
+        f"a\t{short_flag}\tchrT\t{right}\t60\t5M25S\t=\t11\t0\t*\t*",
+    ]
+    res, rows = run(tmp_path, sam[::-1] if short_first else sam)
+    assert res.returncode == 0, res.stderr
+    assert_rows(rows, [fragment(11, 11)])
+
+
+def test_a_fragment_longer_than_1000_bp_is_dropped(tmp_path):
+    # From base 11, the second read starts at 981 (1,000 bp) or 982 (1,001 bp).
+    res, rows = run(tmp_path, pair("a", 11, 981) + pair("b", 11, 982))
+    assert res.returncode == 0, res.stderr
+    assert_rows(rows, [fragment(11, 981)])
 
 
 def test_bam_without_reads_fails(tmp_path):

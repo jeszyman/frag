@@ -30,17 +30,17 @@ FILES=(
   frags/lib001.chr22.gc_distro.csv
   frags/lib001.chr22.norm_long.bed
   frags/lib001.chr22.norm_short.bed
-  frags/lib001.chr22.sampled_frag.bed
+  frags/lib001.chr22.weighted_frag.bed
   frags/lib002.chr22.frag.bed
   frags/lib002.chr22.gc_distro.csv
   frags/lib002.chr22.norm_long.bed
   frags/lib002.chr22.norm_short.bed
-  frags/lib002.chr22.sampled_frag.bed
+  frags/lib002.chr22.weighted_frag.bed
   frags/lib003.chr22.frag.bed
   frags/lib003.chr22.gc_distro.csv
   frags/lib003.chr22.norm_long.bed
   frags/lib003.chr22.norm_short.bed
-  frags/lib003.chr22.sampled_frag.bed
+  frags/lib003.chr22.weighted_frag.bed
   histograms/chr22.count_histogram.csv
   histograms/chr22.freq_histogram.csv
   histograms/lib001.chr22.length_hist.tsv

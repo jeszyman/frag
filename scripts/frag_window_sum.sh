@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # frag_window_sum.sh
-# Partition sampled fragment BED into short (100-150bp) and long (151-220bp).
-# Sampled BED columns: chr, start, end, len, gc_strata
+# Partition weighted fragment BED into short (100-150bp) and long (151-220bp).
+# Weighted BED columns: chr, start, end, len, gc_strata, weight
 # Length is in column 4 ($4).
 # Usage: frag_window_sum.sh <input.bed> <short.bed> <long.bed>
 

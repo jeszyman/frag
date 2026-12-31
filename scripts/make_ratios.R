@@ -3,7 +3,8 @@
 # -----------------------------------------------------------------------------
 # make_ratios.R
 # Per-bin DELFI short/long fragment ratio, centered within each library.
-# Input : frags_tsv  — long counts (library, len_class, chr, start, end, gc, count)
+# Input : frags_tsv  — long counts (library, len_class, chr, start, end, gc,
+#         count, count_raw); the ratio uses count, the GC-corrected one
 # Output: ratios_tsv — library, chr, start, end, fract, ratio.centered
 # -----------------------------------------------------------------------------
 
@@ -42,6 +43,7 @@ ratios_tsv <- args[2]
 #' @return Tibble with columns library, chr, start, end, fract, ratio.centered.
 compute_ratios <- function(frags) {
   frags %>%
+    select(library, len_class, chr, start, end, count) %>%
     mutate_at(vars(start, end, count), as.numeric) %>%
     pivot_wider(names_from = len_class, values_from = count,
                 values_fn = function(x) mean(x)) %>%

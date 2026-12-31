@@ -73,6 +73,7 @@ WRONG = {
     "unknown key under directories": put(["directories", "tmp"], "/tmp"),
     "unknown key under end_motif": put(["end_motif", "n_motif"], 4),
     "non-integer component count": put(["nmf", "n_components"], 2.5),
+    "histogram beyond the longest fragment": put(["length_hist"], {"end": 1001}),
 }
 
 

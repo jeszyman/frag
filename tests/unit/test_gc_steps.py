@@ -1,5 +1,5 @@
 """Tests for the fragment GC steps: scripts/gc_distro.R,
-scripts/make_healthy_gc_summary.R and scripts/sample_frags_by_gc.R."""
+scripts/make_healthy_gc_summary.R and scripts/weight_frags_by_gc.R."""
 
 import shutil
 import subprocess
@@ -19,37 +19,70 @@ def rscript(name, *args):
     subprocess.run(["Rscript", str(SCRIPTS / name), *map(str, args)], check=True)
 
 
-def write_frag_bed(path, gcs):
-    """One fragment row per GC value: chr, start, end, GC fraction, length."""
+def write_frag_bed(path, frags):
+    """One row per (chr, GC fraction, length): chr, start, end, GC fraction, length."""
     path.write_text(
         "".join(
-            f"chrT\t{i * 10}\t{i * 10 + 150}\t{gc}\t150\n" for i, gc in enumerate(gcs)
+            f"{chrom}\t{i * 10}\t{i * 10 + length}\t{gc:.6f}\t{length}\n"
+            for i, (chrom, gc, length) in enumerate(frags)
         )
     )
 
 
-def test_gc_distribution_is_the_fraction_of_fragments_per_two_decimal_stratum(tmp_path):
+def test_gc_distribution_is_the_fraction_per_chromosome_and_stratum(tmp_path):
     # The library id is the file name without .{ref_name}.frag.bed; it may hold a dot.
     bed = tmp_path / "kh_01.rep2.chrT.frag.bed"
-    write_frag_bed(bed, ["0.400000", "0.404000", "0.410000", "0.500000"])
+    write_frag_bed(
+        bed,
+        [
+            ("chrT", 0.40, 100),
+            ("chrT", 0.404, 220),
+            ("chrT", 0.41, 150),
+            ("chrU", 0.40, 150),
+        ]
+        # Not counted: too short, too long, and GC strata below 0.20 and above 0.80.
+        + [
+            ("chrT", 0.40, 99),
+            ("chrT", 0.40, 221),
+            ("chrT", 0.194, 150),
+            ("chrT", 0.806, 150),
+        ],
+    )
     out = tmp_path / "gc_distro.csv"
     rscript("gc_distro.R", bed, out)
     got = pd.read_csv(out)
-    assert list(got.columns) == ["library_id", "gc_strata", "fract_frags"]
+    assert list(got.columns) == ["library_id", "chr", "gc_strata", "fract_frags"]
     assert got["library_id"].tolist() == ["kh_01.rep2"] * 3
-    assert got["gc_strata"].tolist() == pytest.approx([0.40, 0.41, 0.50])
+    assert got["chr"].tolist() == ["chrT", "chrT", "chrU"]
+    assert got["gc_strata"].tolist() == pytest.approx([0.40, 0.41, 0.40])
     assert got["fract_frags"].tolist() == pytest.approx([0.5, 0.25, 0.25])
 
 
-def test_healthy_summary_is_the_median_fraction_per_stratum(tmp_path):
+def write_distro(path, rows):
+    pd.DataFrame(
+        rows, columns=["library_id", "chr", "gc_strata", "fract_frags"]
+    ).to_csv(path, index=False)
+
+
+def test_healthy_summary_is_the_median_fraction_per_chromosome_and_stratum(tmp_path):
     # The folder name holds a space: each input is its own argument.
     (tmp_path / "gc distros").mkdir()
     a, b = tmp_path / "gc distros" / "libA.csv", tmp_path / "gc distros" / "libB.csv"
-    a.write_text(
-        "library_id,gc_strata,fract_frags\nlibA,0.4,0.5\nlibA,0.41,0.25\nlibA,0.5,0.25\n"
+    write_distro(
+        a,
+        [
+            ("libA", "chrT", 0.4, 0.5),
+            ("libA", "chrT", 0.5, 0.25),
+            ("libA", "chrU", 0.4, 0.25),
+        ],
     )
-    b.write_text(
-        "library_id,gc_strata,fract_frags\nlibB,0.4,0.3\nlibB,0.41,0.6\nlibB,0.5,0.1\n"
+    write_distro(
+        b,
+        [
+            ("libB", "chrT", 0.4, 0.3),
+            ("libB", "chrT", 0.5, 0.6),
+            ("libB", "chrU", 0.4, 0.1),
+        ],
     )
     rds, csv = tmp_path / "healthy_med.rds", tmp_path / "healthy_med.csv"
     rscript("make_healthy_gc_summary.R", rds, a, b)
@@ -58,34 +91,67 @@ def test_healthy_summary_is_the_median_fraction_per_stratum(tmp_path):
         check=True,
     )
     got = pd.read_csv(csv)
-    assert list(got.columns) == ["gc_strata", "med_frag_fract"]
-    assert got["gc_strata"].tolist() == pytest.approx([0.40, 0.41, 0.50])
+    assert list(got.columns) == ["chr", "gc_strata", "med_frag_fract"]
+    assert got["chr"].tolist() == ["chrT", "chrT", "chrU"]
+    assert got["gc_strata"].tolist() == pytest.approx([0.4, 0.5, 0.4])
     assert got["med_frag_fract"].tolist() == pytest.approx([0.4, 0.425, 0.175])
 
 
-def test_resample_keeps_the_row_count_drops_unknown_strata_and_is_seeded(tmp_path):
+def weight(tmp_path, frags, healthy_frags):
+    """Weighted fragments of libA against one healthy library, by the three GC scripts."""
+    distros = {}
+    for lib, rows in (("libA", frags), ("healthy", healthy_frags)):
+        bed = tmp_path / f"{lib}.chrT.frag.bed"
+        write_frag_bed(bed, rows)
+        distros[lib] = tmp_path / f"{lib}.csv"
+        rscript("gc_distro.R", bed, distros[lib])
     rds = tmp_path / "healthy_med.rds"
-    subprocess.run(
-        [
-            "Rscript",
-            "-e",
-            "saveRDS(data.frame(gc_strata = c(0.4, 0.5), "
-            f'med_frag_fract = c(0.75, 0.25)), "{rds}")',
-        ],
-        check=True,
+    rscript("make_healthy_gc_summary.R", rds, distros["healthy"])
+    out = tmp_path / "weighted.bed"
+    rscript(
+        "weight_frags_by_gc.R",
+        rds,
+        distros["libA"],
+        tmp_path / "libA.chrT.frag.bed",
+        out,
     )
-    bed = tmp_path / "libA.chrT.frag.bed"
-    # 20 fragments at GC 0.40, 10 at 0.50, and 10 at 0.60, a stratum the
-    # healthy table does not hold.
-    write_frag_bed(bed, ["0.400000"] * 20 + ["0.500000"] * 10 + ["0.600000"] * 10)
-    out1, out2 = tmp_path / "sampled1.bed", tmp_path / "sampled2.bed"
-    rscript("sample_frags_by_gc.R", rds, bed, out1)
-    rscript("sample_frags_by_gc.R", rds, bed, out2)
-    assert out1.read_text() == out2.read_text()
-    got = pd.read_csv(out1, sep="\t", header=None)
-    got.columns = ["chr", "start", "end", "len", "gc_strata"]
-    assert len(got) == 30
-    assert set(got["gc_strata"].round(2)) <= {0.4, 0.5}
-    # Each sampled row is one of the 30 input fragments of a known stratum.
-    assert set(got["start"]) <= set(range(0, 300, 10))
-    assert (got["end"] - got["start"]).eq(150).all() and got["len"].eq(150).all()
+    got = pd.read_csv(out, sep="\t", header=None)
+    got.columns = ["chr", "start", "end", "len", "gc_strata", "weight"]
+    return got
+
+
+# 20, 10, and 10 fragments at GC 0.40, 0.50, and 0.60.
+LIB_A = [
+    ("chrT", gc, 150)
+    for gc, n in ((0.40, 20), (0.50, 10), (0.60, 10))
+    for _ in range(n)
+]
+
+
+def test_weight_is_the_healthy_fraction_over_the_library_fraction(tmp_path):
+    # The healthy library has fractions 0.3 and 0.7 at GC 0.40 and 0.50, and no
+    # fragment at 0.60, so those 10 fragments of libA have no target.
+    healthy = [("chrT", 0.40, 150)] * 3 + [("chrT", 0.50, 150)] * 7
+    too_long = [("chrT", 0.40, 221)]
+    got = weight(tmp_path, LIB_A + too_long, healthy)
+    # In the order of the fragment BED, each fragment once.
+    assert got["start"].tolist() == [i * 10 for i in range(30)]
+    assert (got["end"] - got["start"]).eq(got["len"]).all()
+    assert got["weight"].tolist() == pytest.approx([0.3 / 0.5] * 20 + [0.7 / 0.25] * 10)
+    # The weighted GC distribution is the healthy one.
+    share = got.groupby(got["gc_strata"].round(2))["weight"].sum() / got["weight"].sum()
+    assert share.to_dict() == pytest.approx({0.4: 0.3, 0.5: 0.7})
+
+
+def test_weights_are_set_within_each_chromosome(tmp_path):
+    # Same GC in both chromosomes, but the healthy library has 3 of 4 fragments
+    # on chrT and libA has 1 of 2.
+    healthy = [("chrT", 0.40, 150)] * 3 + [("chrU", 0.40, 150)]
+    got = weight(tmp_path, [("chrT", 0.40, 150), ("chrU", 0.40, 150)], healthy)
+    assert got["weight"].tolist() == pytest.approx([1.5, 0.5])
+
+
+def test_a_library_that_is_its_own_healthy_reference_is_unchanged(tmp_path):
+    got = weight(tmp_path, LIB_A, LIB_A)
+    assert len(got) == len(LIB_A)
+    assert got["weight"].tolist() == pytest.approx([1.0] * len(LIB_A))

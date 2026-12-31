@@ -93,13 +93,15 @@ A run takes one YAML config passed with =--configfile=. [[file:config/common.yam
 
 Reads are kept on chr1 to chr22 outside blacklisted bases, with MAPQ ≥ 30, and without duplicates (marked at alignment), secondary or supplementary alignments. End motifs are the 4 reference bases at the 5′ end of every paired, primary, mapped, non-duplicate read with MAPQ ≥ 30, strand-aware (see [[file:frag.org::*End motifs][End motifs]] in [[file:frag.org][=frag.org=]]). [[file:config/config.schema.yaml][=end_motif.max_ends=]] caps the ends counted per library by read-name-hash subsampling, which keeps mates together and samples the whole genome; =null= (the default) counts every end. [[file:config/config.schema.yaml][=end_motif.seed=]] sets the subsample seed.
 
+The short/long ratios are computed per 5 Mb bin from fragment counts that are weighted toward the GC distribution of the healthy libraries (chromosome by chromosome, as in the LUCAS code of [[https://doi.org/10.1038/s41467-021-24994-w][Mathios et al. (2021)]]). The arm z-scores are computed from the unweighted counts, with a LOESS GC correction per bin. A library that is the only healthy one is its own reference, so its counts stay as they are and its z-scores are missing.
+
 The F-profile step reports two results for each library: the shares of the six F-profiles that [[https://doi.org/10.1073/pnas.2220982120][Zhou et al. (2023)]] derived from nuclease-knockout mice, which mean the same in every run, and the shares of profiles learned from the libraries of the run, which change with the libraries. The published profiles are Table S1 of the paper, which is licensed CC BY-NC-ND, so the repository does not hold them. Run =python tools/get_founder_fprofiles.py <out.tsv>= once (it needs =pdftotext=) and give the path as [[file:config/config.schema.yaml][=fprofiles.founder_tsv=]].
 
 The conda environment is [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] (every package pinned, Snakemake included). Run Snakemake from inside it, or from any Snakemake with =--use-conda=. The lock file [[file:envs/frag-conda-env.linux-64.lock][=envs/frag-conda-env.linux-64.lock=]] lists the build of each package that the environment resolves to on 64-bit Linux, and =conda create -p <prefix> --file envs/frag-conda-env.linux-64.lock= installs the listed builds. After a change to the environment file, =conda list -p <prefix> --explicit --md5= on an environment built from it writes the new lock file.
 
 *** Testing
 - Fixture run: [[file:tests/full/inputs][=tests/full/inputs/=]] holds a chr22 reference subset and 60,000 read pairs from each of four cfDNA WGS libraries of BioProject [[https://www.ncbi.nlm.nih.gov/bioproject/PRJNA326698][PRJNA326698]], rebuilt by =tools/get_test_data.sh=. From the repository root, =snakemake --cores 4= runs it inside an environment built from [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] (or add =--use-conda=; the root [[file:Snakefile][=Snakefile=]] includes [[file:workflows/test.smk][=workflows/test.smk=]]); add =--dry-run= to plan only.
-- Pinned outputs: =tools/check_expected_outputs.sh tests/full= compares 28 byte-stable fixture outputs to the md5 pins in [[file:tests/expected_outputs.md5][=tests/expected_outputs.md5=]] and 5 floating-point tables numerically (relative tolerance 1e-6) to copies in [[file:tests/expected][=tests/expected/=]].
+- Pinned outputs: =tools/check_expected_outputs.sh tests/full= compares 38 byte-stable fixture outputs to the md5 pins in [[file:tests/expected_outputs.md5][=tests/expected_outputs.md5=]] and 6 floating-point tables numerically (relative tolerance 1e-6) to copies in [[file:tests/expected][=tests/expected/=]].
 - Unit tests: =python -m pytest -q tests/unit= (known-answer tests of the end-motif extractor, the motif matrix, the read regions, the DELFI bins, the fragment BED, the bin counts, the length histograms, the ratios, the motif diversity score and the GC steps, and tests of the config schema and of the module's wrapper contract). Tests that need samtools, bedtools or Rscript skip when they are not on PATH; =FRAG_REQUIRE_TOOLS=1= makes that an error.
 - Continuous integration (GitHub Actions, on push to master and on pull requests): smk-dry (DAG dry run and unit tests), smk-run (full fixture run and pinned-output check), test-data (fixture rebuild).
 
@@ -126,6 +128,13 @@ frag/
 
 *** Change log
 - Development since last tag
+- [2026-12-31 Thu] v4.0.0. GC weights in place of GC resampling, and five other changes to the fragments, counts, and alignment. Bin counts, ratios, and arm z-scores of earlier versions cannot be compared with those of v4.0.0.
+  - [2026-12-31 Thu] The bin counts are corrected for GC by weights, as in the LUCAS code of Mathios et al. (2021). The weight of a fragment is the healthy fraction of its chromosome and GC stratum divided by the library's own fraction, and a bin sums the weights of its fragments. The earlier step drew fragments at random with the healthy fraction as the probability, which moved a library away from the healthy distribution: kh_01, used as its own healthy reference, had 14.2% of its fragments moved to another GC stratum, and now has a weight of 1 for all of them. The strata are 0.01 wide from 0.20 to 0.80 and hold the fragments of 100 to 220 bp. Rule =frag_gc_weight= and =scripts/weight_frags_by_gc.R= replace =frag_gc_sample= and =scripts/sample_frags_by_gc.R=, =lib.ref.weighted_frag.bed= replaces =lib.ref.sampled_frag.bed=, and the GC distribution and healthy summary gain a =chr= column.
+  - [2026-12-31 Thu] The count table holds two counts: =count= is the GC-corrected one, and =count_raw= is the number of fragments. The ratios use =count=. The arm z-scores use =count_raw=, as in the LUCAS code, because they correct for GC with their own LOESS step and were corrected twice.
+  - [2026-12-31 Thu] A fragment is counted in a bin only when the bin holds it whole. A fragment across a bin edge was counted in both bins (7,530 of 115.6 million counts in kh_01 came from such fragments).
+  - [2026-12-31 Thu] A fragment ends at the larger end of its two reads. It ended with the read that starts second, which can lie inside its mate (0.33% of the kh_01 pairs on chr21, 24 bp short on average).
+  - [2026-12-31 Thu] A fragment longer than 1,000 bp is dropped from the fragment BED (6,747 of 144 million in kh_01, up to 245 Mb), and the config rejects a length histogram that ends above 1,000 bp.
+  - [2026-12-31 Thu] BWA MEM reads its input in batches of a fixed 100 million bases (=-K=), so the alignment does not depend on the thread count. On 600,000 kh_01 read pairs this changes 4 of 980,212 usable reads. The rule's 25 threads are divided among BWA MEM (20) and the =samtools= programs (5), which ran beyond them. Verified for v4.0.0: 19 new or changed tests failed before the change; 116 unit tests pass; fixture run completes from empty outputs (52 steps); 32 of the 44 pinned fixture outputs are regenerated and the end-motif and reference pins are unchanged.
   - [2026-12-31 Thu] A bin that holds no long fragment (151 to 220 bp) of a library gets no ratio (NA), and the other bins of that library are centered on their own mean. Such a bin gave Inf or NaN, which spread to every centered ratio of the library. This can occur at very low depth. The outputs are unchanged where all bins hold long fragments. Verified: the new test failed before the change; 105 unit tests pass; the kh_01 ratio table is byte-identical, with at least 88,550 long fragments per bin.
   - [2026-12-31 Thu] The F-profile step reports the shares of the six published F-profiles (Zhou et al. 2023) in =features/ref.founder_fprofiles.tsv=, beside the profiles learned from the libraries of the run, and every F-profile number changes. Three corrections: (1) observed end-motif fractions are divided by the fraction of each 4-mer in the autosome regions that the reads come from (new rule [[file:workflows/frag.smk][=frag_expected_motifs=]]), as in the paper; (2) learned profiles are scaled to sum to 1 before the fit, so a library mixed half and half from two profiles is 50% and 50%, where it was 32% and 68%; (3) a run with fewer libraries than learned profiles says so in the log. A single library still gives one learned profile at 100%, and its published profile shares are complete. The config needs the new key [[file:config/config.schema.yaml][=fprofiles.founder_tsv=]], made by =tools/get_founder_fprofiles.py=, and a wrapper of the module defines =FRAG_FOUNDER_PROFILES=. The motif counts, fractions, and diversity scores are unchanged. Verified: 104 unit tests pass; fixture run completes; pins ok; on kh_01, a healthy library, F-profile I is 43.3% (healthy plasma in the paper: median 42.9%, range 33.2 to 48.7%, 18 samples).
   - [2026-12-31 Thu] Known-answer unit tests for the alignment filter, the contig-name check, the arm z-scores, the length-profile and end-motif decompositions, and the fragment-length and ratio plots, which had none. No script changes. One test is marked as an expected failure: a library mixed half and half from two end-motif profiles is reported as about 32% and 68%, because the percentages follow the scale of the fitted components.
@@ -779,7 +788,7 @@ title: "frag: cell-free DNA fragmentomics pipeline"
 authors:
   - family-names: Szymanski
     given-names: Jeffrey
-version: 3.0.0
+version: 4.0.0
 date-released: 2026-12-31
 license: MIT
 repository-code: "https://github.com/jeszyman/frag"
@@ -896,7 +905,7 @@ properties:
     additionalProperties: false
     properties:
       start: {type: integer, minimum: 0, description: shortest fragment length in the histograms (bp)}
-      end: {type: integer, minimum: 1, description: longest fragment length in the histograms (bp)}
+      end: {type: integer, minimum: 1, maximum: 1000, description: longest fragment length in the histograms (bp); the fragment BED holds none longer than 1000}
   nmf:
     type: object
     additionalProperties: false
@@ -1018,9 +1027,9 @@ Main outputs (paths under =D_FRAG=; =lib= is a library id, =ref= the reference n
 | =bams/lib.bwa.ref.coorsort.bam=                   | aligned reads, duplicates marked                                              | filter step                 |
 | =ref/ref.read_regions.bed=                        | chr1-chr22 minus blacklisted bases                                            | filter step                 |
 | =bams/lib.bwa.ref.filt.bam=                       | primary, mapped, non-duplicate, MAPQ ≥ 30 reads in the read regions           | fragment BED, end motifs    |
-| =frags/lib.ref.frag.bed=                          | one row per fragment: chr, start, end, GC fraction, length                    | GC steps, length histograms |
+| =frags/lib.ref.frag.bed=                          | one row per fragment up to 1,000 bp: chr, start, end, GC fraction, length                    | GC steps, length histograms |
 | =ref/ref.delfi_bins.bed=                          | DELFI 5 Mb bins on the reference (chr, start, end, GC)                        | window count                |
-| =frags/ref.frag_counts.tsv=                       | short (100-150 bp) and long (151-220 bp) GC-resampled fragment counts per bin | ratios, arm z-scores        |
+| =frags/ref.frag_counts.tsv=                       | short (100-150 bp) and long (151-220 bp) fragments per bin, GC-corrected and as counted | ratios, arm z-scores        |
 | =frags/ref.ratios.tsv=                            | short/long ratio per bin, centered per library                                | row normalization, QC plot  |
 | =features/ref.ratios_normalized.csv=              | library x bin ratio matrix, z-scored per library                              | user                        |
 | =features/ref.arm_zscores.csv=                    | library x chromosome-arm z-scores against the healthy libraries               | user, QC heatmap            |
@@ -1088,6 +1097,8 @@ wildcard_constraints:
 
 *** Read processing
 **** FASTQ processing
+fastp finds and trims the adapters of the read pairs. Its quality filter is off. Read pairs that fail its other filters go to their own file, and the HTML and JSON reports go to =qc/=.
+
 #+begin_src snakemake
 rule frag_fastp:
     message:
@@ -1131,6 +1142,8 @@ rule frag_fastp:
 #+end_src
 
 **** BWA index
+The reference FASTA is written uncompressed under =ref/bwa/= and indexed for =samtools= and BWA MEM, once per reference.
+
 #+begin_src snakemake
 rule frag_bwa_index:
     message:
@@ -1179,7 +1192,7 @@ rule frag_bwa_index:
 #+end_src
 
 **** Alignment
-Reads are aligned with BWA MEM, and duplicate pairs are marked in the coordinate-sorted BAM (=samtools fixmate -m=, sort, =samtools markdup=). The filtered BAM drops the marked duplicates, so every fragment feature and the end motifs count each molecule once.
+Reads are aligned with BWA MEM, and duplicate pairs are marked in the coordinate-sorted BAM (=samtools fixmate -m=, sort, =samtools markdup=). The filtered BAM drops the marked duplicates, so every fragment feature and the end motifs count each molecule once. BWA MEM estimates the insert size from one batch of reads at a time, and its batch grows with its thread count, so the batch is fixed at 100 million bases (=-K=) and the alignment does not depend on the machine. The threads of the rule are divided among BWA MEM and the three =samtools= programs it is piped into.
 
 #+begin_src snakemake
 rule frag_align:
@@ -1222,7 +1235,9 @@ set -euo pipefail
 # Align paired FASTQs with BWA MEM, add mate tags (fixmate -m), coordinate
 # sort, mark duplicates (samtools markdup), and index. Duplicates are flagged
 # (0x400), not removed; the filtered BAM drops them. Every read carries one
-# read group whose ID, SM, and LB are the library id.
+# read group whose ID, SM, and LB are the library id. The batch size of BWA MEM
+# is fixed (-K), because its default grows with the thread count and the insert
+# size is estimated per batch.
 # Usage: bwa_mem_markdup_stream.sh <ref.fa> <r1.fq.gz> <r2.fq.gz> <out.bam> <threads> <library_id>
 
 if [[ $# -ne 6 ]]; then
@@ -1241,12 +1256,22 @@ read_group="@RG\tID:${library_id}\tSM:${library_id}\tLB:${library_id}"
 # Sort temp files go next to the output, not to the working directory.
 tmp_prefix="${out_bam%.bam}.tmp.$$"
 
-bwa mem -M -t "$threads" -R "$read_group" "$ref" "$r1" "$r2" \
-  | samtools fixmate -@ 4 -m -u - - \
-  | samtools sort -@ 4 -u -T "${tmp_prefix}.sort" - \
-  | samtools markdup -@ 4 -T "${tmp_prefix}.markdup" - "$out_bam"
+# One fifth of the threads (at least one per program) go to fixmate, sort, and
+# markdup, and the rest to BWA MEM. Below four threads each program has one.
+helpers=$(( threads / 5 ))
+if (( helpers < 3 )); then helpers=3; fi
+bwa_threads=$(( threads - helpers ))
+if (( bwa_threads < 1 )); then bwa_threads=1; fi
+sort_threads=$(( (helpers - 1) / 2 ))
+markdup_threads=$(( helpers - 1 - sort_threads ))
 
-samtools index -@ 4 "$out_bam"
+# samtools -@ counts the threads beyond the main one.
+bwa mem -M -K 100000000 -t "$bwa_threads" -R "$read_group" "$ref" "$r1" "$r2" \
+  | samtools fixmate -@ 0 -m -u - - \
+  | samtools sort -@ $(( sort_threads - 1 )) -u -T "${tmp_prefix}.sort" - \
+  | samtools markdup -@ $(( markdup_threads - 1 )) -T "${tmp_prefix}.markdup" - "$out_bam"
+
+samtools index -@ $(( threads - 1 )) "$out_bam"
 
 dups=$(samtools view -c -f 1024 "$out_bam")
 echo "[bwa_mem_markdup_stream] OK: $out_bam holds $dups reads marked duplicate" >&2
@@ -1529,6 +1554,8 @@ echo "[filter_alignments] OK: $reads reads in $out_bam" >&2
 #+end_src
 
 **** BAM to fragment BED
+The fragment BED holds one row per read pair of the filtered BAM, with the GC fraction and the length of the fragment. A fragment runs from the smaller start to the larger end of its two reads. A pair that spans more than 1,000 bp is dropped. No output of the module uses such a length, and a span far beyond it (up to 245 Mb in kh_01) is not one fragment.
+
 #+begin_src snakemake
 rule frag_bam_to_frag_bed:
     message:
@@ -1570,6 +1597,8 @@ set -euo pipefail
 # first puts the two reads of each pair next to each other. A read whose mate
 # is absent from the BAM is dropped before bedtools: as the last record it
 # would give a false row built from the pair before it.
+# A fragment runs from the smaller start to the larger end of its two reads,
+# whichever read comes first, and a fragment longer than max_len is dropped.
 # Output columns: chr, start, end, gc_fraction, fragment_length, sorted by
 # chr, start, end so the rows do not depend on the order collate writes.
 # Usage: bam_to_frag_bed.sh <in.bam> <ref.fa> <out.bed>
@@ -1577,6 +1606,9 @@ set -euo pipefail
 input_bam="$1"
 params_fasta="$2"
 output_frag_bed="$3"
+
+# Longest fragment kept (bp). config.schema.yaml holds length_hist.end to it.
+max_len=1000
 
 # Precondition: input BAM must contain reads. A header-only BAM propagates
 # silently through bedtools bamtobed and produces an empty frag.bed that
@@ -1616,9 +1648,12 @@ samtools collate -O -u "$input_bam" "$tmp_dir/collate" \
       {held = $0; held_name = $1}' \
   | samtools view -u - \
   | bedtools bamtobed -bedpe -i stdin \
-  | awk '$1==$4 {print $0}' \
-  | awk '$2 < $6 {print $0}' \
-  | awk -v OFS='\t' '{print $1,$2,$6}' \
+  | awk -F'\t' -v OFS='\t' -v max_len="$max_len" '
+      $1 == $4 {
+        start = ($2 < $5) ? $2 : $5
+        end = ($3 > $6) ? $3 : $6
+        if (end - start <= max_len) print $1, start, end
+      }' \
   | bedtools nuc -fi "$params_fasta" -bed stdin \
   | awk -v OFS='\t' '{print $1,$2,$3,$5,$12}' \
   | sed '1d' \
@@ -1707,6 +1742,8 @@ echo "[frag_delfi_bins] OK: $n of $(( $(wc -l < "$bins") - 1 )) bins on the refe
 #+end_src
 
 **** GC distribution
+GC content changes how often a fragment is sequenced, so the bin counts are corrected toward the GC distribution of the healthy libraries, as in the LUCAS code of [[https://doi.org/10.1038/s41467-021-24994-w][Mathios et al. (2021)]]. The first of three steps takes the fragments of 100 to 220 bp in GC strata of 0.01 from 0.20 to 0.80, and records the fraction of them in each chromosome and stratum.
+
 #+begin_src snakemake
 rule frag_gc_distro:
     message:
@@ -1716,6 +1753,7 @@ rule frag_gc_distro:
     input:
         script = f"{R_FRAG}/scripts/gc_distro.R",
         checks = f"{R_FRAG}/scripts/frag_checks.R",
+        gc = f"{R_FRAG}/scripts/frag_gc.R",
         bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.frag.bed",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_gc_distro.log",
@@ -1737,27 +1775,55 @@ rule frag_gc_distro:
         """
 #+end_src
 
+#+begin_src R :tangle ./scripts/frag_gc.R
+#!/usr/bin/env Rscript
+## frag_gc.R: the fragments and GC strata of the GC correction, sourced by
+## gc_distro.R and weight_frags_by_gc.R (after frag_checks.R) so that both take
+## the same ones. Limits as in LUCAS 02-gc_counts.r.
+
+suppressPackageStartupMessages(library(data.table))
+setDTthreads(1)  # the rules reserve one thread
+
+GC_LEN    <- c(100L, 220L)  # fragment length (bp)
+GC_STRATA <- c(0.20, 0.80)  # GC fraction, rounded to 0.01
+
+#' Read a fragment BED (chr, start, end, gc_raw, len).
+read_frag_bed <- function(path) {
+  bed <- fread(path, sep = "\t", header = FALSE)
+  check_nonempty(bed, "fragment BED")
+  setnames(bed, c("chr", "start", "end", "gc_raw", "len"))
+  log_n(bed, "frags read")
+}
+
+#' Keep the fragments of the GC correction and add their stratum.
+#' gc_pct is the stratum as a whole percent, an exact key for joins.
+keep_gc_frags <- function(bed) {
+  bed <- bed[len >= GC_LEN[1] & len <= GC_LEN[2]]
+  bed[, gc_strata := round(gc_raw, 2)]
+  bed <- bed[gc_strata >= GC_STRATA[1] & gc_strata <= GC_STRATA[2]]
+  bed[, gc_pct := as.integer(round(gc_strata * 100))]
+  bed[]
+}
+#+end_src
+
 #+begin_src R :tangle ./scripts/gc_distro.R
 #!/usr/bin/env Rscript
 
 # -----------------------------------------------------------------------------
 # gc_distro.R — per-library fragment GC-strata distribution.
 # Input : bed_file    — fragment BED (chr, start, end, gc_raw, len)
-# Output: distro_file — library_id, gc_strata, fract_frags
+# Output: distro_file — library_id, chr, gc_strata, fract_frags
 # -----------------------------------------------------------------------------
 
 # =============================================================================
 # SECTION: PACKAGES
 # =============================================================================
 
-packages <- c("tidyverse")
-suppressPackageStartupMessages(
-  invisible(lapply(packages, require, character.only = TRUE))
-)
 # The helpers sit beside this script; interactive sessions (no --file=) run from the repo root.
 file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
 script_dir <- if (length(file_arg)) dirname(normalizePath(sub("^--file=", "", file_arg))) else "scripts"
 source(file.path(script_dir, "frag_checks.R"))
+source(file.path(script_dir, "frag_gc.R"))
 
 # =============================================================================
 # SECTION: ARGUMENT PARSING
@@ -1772,37 +1838,34 @@ distro_file <- args[2]
 # SECTION: WORK FUNCTIONS
 # =============================================================================
 
-#' GC-strata fragment distribution for one library.
+#' Fraction of a library's fragments per chromosome and GC stratum.
 #'
-#' @param bed Data frame (chr, start, end, gc_raw, len).
+#' @param frags data.table from keep_gc_frags().
 #' @param bed_file Path of the BED (library_id parsed from its basename).
-#' @return Tibble (library_id, gc_strata, fract_frags).
-compute_gc_distro <- function(bed, bed_file) {
-  bed %>%
-    mutate(gc_strata = round(gc_raw, 2)) %>%
-    count(gc_strata) %>%
-    mutate(fract_frags = n / sum(n)) %>%
-    mutate(library_id = sub("\\.[^.]+\\.frag\\.bed$", "", basename(bed_file))) %>%
-    select(library_id, gc_strata, fract_frags)
+#' @return data.table (library_id, chr, gc_strata, fract_frags).
+compute_gc_distro <- function(frags, bed_file) {
+  distro <- frags[, .N, keyby = .(chr, gc_strata)]
+  distro[, .(library_id = sub("\\.[^.]+\\.frag\\.bed$", "", basename(bed_file)),
+             chr, gc_strata, fract_frags = N / sum(N))]
 }
 
 # =============================================================================
 # SECTION: BODY
 # =============================================================================
 
-bed <- read.table(bed_file, sep = "\t")
-names(bed) <- c("chr", "start", "end", "gc_raw", "len")
-check_nonempty(bed, "bed")
-assert_cols(bed, c("chr", "start", "end", "gc_raw", "len"), "bed")
-log_n(bed, "bed read")
+frags <- keep_gc_frags(read_frag_bed(bed_file))
+check_nonempty(frags, "fragments of 100-220 bp and GC 0.20-0.80")
+log_n(frags, "frags in the GC strata")
 
-distro <- compute_gc_distro(bed, bed_file)
+distro <- compute_gc_distro(frags, bed_file)
 log_n(distro, "gc distro")
 
 write.csv(distro, file = distro_file, row.names = FALSE)
 #+end_src
 
 **** Healthy GC summary
+The second step takes, for each chromosome and GC stratum, the median fraction over the healthy libraries. This is the target of the correction.
+
 #+begin_src snakemake
 rule frag_healthy_gc:
     message:
@@ -1843,7 +1906,7 @@ rule frag_healthy_gc:
 # -----------------------------------------------------------------------------
 # make_healthy_gc_summary.R — median GC-strata fragment fraction across healthy libs.
 # Input : healthy_libs_str — space-separated paths to per-library gc_distro CSVs
-# Output: healthy_med_file — RDS of (gc_strata, med_frag_fract)
+# Output: healthy_med_file — RDS of (chr, gc_strata, med_frag_fract)
 # -----------------------------------------------------------------------------
 
 # =============================================================================
@@ -1878,19 +1941,19 @@ healthy_libs_distros <- args[-1]
 #' Read one per-library GC distro CSV.
 #'
 #' @param gc_csv Path to a gc_distro CSV.
-#' @return Data frame (library_id, gc_strata, fract_frags).
+#' @return Data frame (library_id, chr, gc_strata, fract_frags).
 read_in_gc <- function(gc_csv) {
   read.csv(gc_csv, header = TRUE)
 }
 
-#' Median fragment fraction per GC stratum across libraries.
+#' Median fragment fraction per chromosome and GC stratum across libraries.
 #'
 #' @param healthy_all Combined per-library GC distro rows.
-#' @return Tibble (gc_strata, med_frag_fract).
+#' @return Tibble (chr, gc_strata, med_frag_fract).
 summarize_healthy_gc <- function(healthy_all) {
   healthy_all %>%
-    group_by(gc_strata) %>%
-    summarise(med_frag_fract = median(fract_frags))
+    group_by(chr, gc_strata) %>%
+    summarise(med_frag_fract = median(fract_frags), .groups = "drop")
 }
 
 # =============================================================================
@@ -1900,7 +1963,7 @@ summarize_healthy_gc <- function(healthy_all) {
 healthy_list <- lapply(healthy_libs_distros, read_in_gc)
 healthy_all  <- do.call(rbind, healthy_list)
 check_nonempty(healthy_all, "healthy_all")
-assert_cols(healthy_all, c("gc_strata", "fract_frags"), "healthy_all")
+assert_cols(healthy_all, c("chr", "gc_strata", "fract_frags"), "healthy_all")
 log_n(healthy_all, "healthy gc rows")
 
 healthy_med <- summarize_healthy_gc(healthy_all)
@@ -1909,64 +1972,65 @@ log_n(healthy_med, "healthy med")
 saveRDS(healthy_med, file = healthy_med_file)
 #+end_src
 
-**** GC-stratified resampling
+**** GC weighting
+The third step gives a fragment the weight of its chromosome and GC stratum: the healthy fraction divided by the library's own fraction. A stratum that the library holds twice as often as the healthy libraries gets a weight of 0.5, and a library with the healthy distribution gets a weight of 1 throughout. This is =gcCorrectTarget= of the LUCAS code. No fragment is drawn at random, repeated, or left out by chance. A fragment outside 100 to 220 bp or GC 0.20 to 0.80, or in a stratum that no healthy library holds, gets no row, because it has no target.
+
 #+begin_src snakemake
-rule frag_gc_sample:
+rule frag_gc_weight:
     message:
-        "Resample fragments by healthy GC proportions"
+        "Weight fragments toward the healthy GC distribution"
     conda:
         CONDA_FRAG
     input:
-        script = f"{R_FRAG}/scripts/sample_frags_by_gc.R",
+        script = f"{R_FRAG}/scripts/weight_frags_by_gc.R",
         checks = f"{R_FRAG}/scripts/frag_checks.R",
+        gc = f"{R_FRAG}/scripts/frag_gc.R",
         frag_bed    = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.frag.bed",
+        distro      = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.gc_distro.csv",
         healthy_med = f"{D_FRAG}/frags/{{ref_name}}.healthy_med.rds",
     log:
-        cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_gc_sample.log",
+        cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_gc_weight.log",
     benchmark:
-        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_gc_sample.tsv"
+        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_gc_weight.tsv"
     resources:
         concurrency = 10,
     threads:
         1
     output:
-        bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.sampled_frag.bed",
+        bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.weighted_frag.bed",
     shell:
         """
         exec &>> "{log.cmd}"
-        echo "[gc_sample] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
+        echo "[gc_weight] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
 
         Rscript {input.script} \
-          "{input.healthy_med}" "{input.frag_bed}" "{output.bed}"
+          "{input.healthy_med}" "{input.distro}" "{input.frag_bed}" "{output.bed}"
         """
 #+end_src
 
-#+begin_src R :tangle ./scripts/sample_frags_by_gc.R
+#+begin_src R :tangle ./scripts/weight_frags_by_gc.R
 #!/usr/bin/env Rscript
 
 # -----------------------------------------------------------------------------
-# sample_frags_by_gc.R — GC-weighted resample of fragments (with replacement).
-# Each draw takes a fragment with probability proportional to the healthy
-# median fraction of its GC stratum, so the resampled share of a stratum is
-# proportional to the library's own share times the healthy share.
-# Input : healthy_med  — RDS of healthy median GC-strata fractions
-#         frag_file    — fragment BED (chr, start, end, gc_raw, len)
-# Output: sampled_file — resampled fragments (chr, start, end, len, gc_strata)
-# NOTE: the resampling is seeded (set.seed below) so the output is reproducible.
+# weight_frags_by_gc.R: GC weight per fragment toward the healthy libraries.
+# weight = healthy fraction / library fraction of the fragment's chromosome and
+# GC stratum (gcCorrectTarget in the LUCAS code, Mathios et al. 2021).
+# Input : healthy_med: RDS of healthy fractions (chr, gc_strata, med_frag_fract)
+#         distro: CSV of the library's fractions, from gc_distro.R
+#         frag_bed: fragment BED (chr, start, end, gc_raw, len)
+# Output: weighted: BED (chr, start, end, len, gc_strata, weight), in the order
+#         of the input; fragments with no healthy target are left out
 # -----------------------------------------------------------------------------
 
 # =============================================================================
 # SECTION: PACKAGES
 # =============================================================================
 
-packages <- c("tidyverse")
-suppressPackageStartupMessages(
-  invisible(lapply(packages, require, character.only = TRUE))
-)
 # The helpers sit beside this script; interactive sessions (no --file=) run from the repo root.
 file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
 script_dir <- if (length(file_arg)) dirname(normalizePath(sub("^--file=", "", file_arg))) else "scripts"
 source(file.path(script_dir, "frag_checks.R"))
+source(file.path(script_dir, "frag_gc.R"))
 
 # =============================================================================
 # SECTION: ARGUMENT PARSING
@@ -1974,65 +2038,52 @@ source(file.path(script_dir, "frag_checks.R"))
 
 # Positional args (repo convention): Snakemake passes inputs then output.
 args <- commandArgs(trailingOnly = TRUE)
-healthy_med <- args[1]
-frag_file <- args[2]
-sampled_file <- args[3]
+healthy_med_file <- args[1]
+distro_file      <- args[2]
+bed_file         <- args[3]
+weighted_file    <- args[4]
 
 # =============================================================================
 # SECTION: WORK FUNCTIONS
 # =============================================================================
 
-#' Annotate fragments with GC stratum and join healthy median fractions.
+#' Weight per chromosome and GC stratum.
 #'
-#' @param frag_bed Data frame (chr, start, end, gc_raw, len).
-#' @param healthy_fract Tibble (gc_strata, med_frag_fract).
-#' @return Tibble of fragments with gc_strata + med_frag_fract.
-annotate_gc <- function(frag_bed, healthy_fract) {
-  frag_bed %>%
-    mutate(gc_strata = round(gc_raw, 2)) %>%
-    left_join(healthy_fract, by = "gc_strata")
-}
-
-#' GC-weighted resample of fragments (with replacement). Caller seeds for reproducibility.
-#'
-#' @param frag Tibble from annotate_gc().
-#' @return Tibble (chr, start, end, len, gc_strata).
-resample_by_gc <- function(frag) {
-  frag %>%
-    filter(!is.na(med_frag_fract)) %>%
-    slice_sample(., n = nrow(.), weight_by = med_frag_fract, replace = TRUE) %>%
-    select(chr, start, end, len, gc_strata)
+#' @param healthy data.table (chr, gc_strata, med_frag_fract).
+#' @param own data.table (chr, gc_strata, fract_frags).
+#' @return data.table (chr, gc_pct, weight), strata in both tables only.
+stratum_weights <- function(healthy, own) {
+  healthy[, gc_pct := as.integer(round(gc_strata * 100))]
+  own[, gc_pct := as.integer(round(gc_strata * 100))]
+  merge(healthy, own, by = c("chr", "gc_pct"))[
+    , .(chr, gc_pct, weight = signif(med_frag_fract / fract_frags, 8))]
 }
 
 # =============================================================================
 # SECTION: BODY
 # =============================================================================
 
-healthy_fract <- readRDS(healthy_med)
-frag_file <- read.table(frag_file, sep = "\t", header = FALSE)
+healthy <- as.data.table(readRDS(healthy_med_file))
+assert_cols(healthy, c("chr", "gc_strata", "med_frag_fract"), "healthy_med")
+own <- fread(distro_file)
+assert_cols(own, c("chr", "gc_strata", "fract_frags"), "gc distro")
+weights <- stratum_weights(healthy, own)
 
-frag_bed <- frag_file
-names(frag_bed) <- c("chr", "start", "end", "gc_raw", "len")
-check_nonempty(frag_bed, "frag_bed")
-log_n(frag_bed, "frags read")
+frags <- keep_gc_frags(read_frag_bed(bed_file))
+n_in <- nrow(frags)
+frags[weights, on = .(chr, gc_pct), weight := i.weight]
+weighted <- frags[!is.na(weight), .(chr, start, end, len, gc_strata, weight)]
+check_nonempty(weighted, "weighted fragments")
+log_n(weighted, "frags weighted")
+message(sprintf("[gc_weight] %d of %d fragments in the GC strata have no healthy target; mean weight %.4f",
+                n_in - nrow(weighted), n_in, mean(weighted$weight)))
 
-frag <- annotate_gc(frag_bed, healthy_fract)
-
-# Strata stats computed in the original but unused by the resample below;
-# preserved verbatim to keep behavior identical.
-stratatotake <- frag$gc_strata[which.max(frag$med_frag_fract)]
-fragsinmaxstrata <- length(which(frag$gc_strata == stratatotake))
-fragstotake <- round(fragsinmaxstrata / stratatotake)
-
-# Seed before the weighted resample so the sampled fragments are reproducible.
-set.seed(42)
-sampled <- resample_by_gc(frag)
-
-write.table(sampled, sep = "\t", col.names = FALSE, row.names = FALSE,
-            quote = FALSE, file = sampled_file)
+fwrite(weighted, weighted_file, sep = "\t", col.names = FALSE, quote = FALSE, scipen = 20)
 #+end_src
 
 **** Fragment window sum
+The weighted fragments are split into short (100 to 150 bp) and long (151 to 220 bp), the length classes of the DELFI ratio.
+
 #+begin_src snakemake
 rule frag_window_sum:
     message:
@@ -2041,7 +2092,7 @@ rule frag_window_sum:
         CONDA_FRAG
     input:
         script = f"{R_FRAG}/scripts/frag_window_sum.sh",
-        bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.sampled_frag.bed",
+        bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.weighted_frag.bed",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_window_sum.log",
     benchmark:
@@ -2068,8 +2119,8 @@ rule frag_window_sum:
 set -euo pipefail
 
 # frag_window_sum.sh
-# Partition sampled fragment BED into short (100-150bp) and long (151-220bp).
-# Sampled BED columns: chr, start, end, len, gc_strata
+# Partition weighted fragment BED into short (100-150bp) and long (151-220bp).
+# Weighted BED columns: chr, start, end, len, gc_strata, weight
 # Length is in column 4 ($4).
 # Usage: frag_window_sum.sh <input.bed> <short.bed> <long.bed>
 
@@ -2082,6 +2133,8 @@ awk '{ if ($4 >= 151 && $4 <= 220) print $0 }' "$input_frag" > "$output_long"
 #+end_src
 
 **** Window count
+A 5 Mb bin gets two counts per length class: the sum of the weights, which is the GC-corrected count, and the number of fragments. A bin counts the fragments that lie whole inside it, as in the LUCAS code, so a fragment that crosses a bin edge is counted in neither bin.
+
 #+begin_src snakemake
 rule frag_window_count:
     message:
@@ -2121,20 +2174,32 @@ rule frag_window_count:
 set -euo pipefail
 
 # frag_window_int.sh
-# Count intersections of fragment BED with genomic bins. A fragment that
-# overlaps two bins is counted in both.
+# Count the weighted fragments that lie whole inside each genomic bin. A
+# fragment that crosses a bin edge is counted in no bin.
+# Fragment columns: chr, start, end, len, gc_strata, weight. Bin columns: chr,
+# start, end, gc. Output: the bin columns, the sum of the weights, and the
+# number of fragments, one row per bin in the order of the bin file.
 # Usage: frag_window_int.sh <fragments.bed> <bins.bed> <output.tmp>
 
 input="$1"
 keep_bed="$2"
 output="$3"
 
-bedtools intersect -c \
-  -a "$keep_bed" \
-  -b "$input" > "$output"
+# The fragments are the -a file, which bedtools streams; it holds only the bins
+# in memory. awk reads the bins first, for the order and the empty bins.
+bedtools intersect -f 1.0 -wa -wb -a "$input" -b "$keep_bed" \
+  | awk -F'\t' '
+      NR == FNR {bin[NR] = $0; key[NR] = $1 FS $2 FS $3; n_bins = NR; next}
+      {k = $7 FS $8 FS $9; weight[k] += $6; count[k]++}
+      END {
+        for (i = 1; i <= n_bins; i++)
+          printf "%s\t%.6f\t%d\n", bin[i], weight[key[i]], count[key[i]]
+      }' "$keep_bed" - > "$output"
 #+end_src
 
 **** Count merge
+The bin counts of all libraries are joined into one table. The column =count= is the GC-corrected count, which the ratios use, and =count_raw= is the number of fragments, which the arm z-scores use.
+
 #+begin_src snakemake
 rule frag_count_merge:
     message:
@@ -2195,7 +2260,7 @@ for file in "$@"; do
     fi
 done
 
-echo -e "library\tlen_class\tchr\tstart\tend\tgc\tcount" > "$out_tsv"
+echo -e "library\tlen_class\tchr\tstart\tend\tgc\tcount\tcount_raw" > "$out_tsv"
 
 while IFS= read -r file; do
     base=$(basename "$file" .tmp)
@@ -2208,6 +2273,8 @@ done < <(printf '%s\n' "$@" | LC_ALL=C sort)
 #+end_src
 
 **** Ratio normalization
+The ratio of a bin is its GC-corrected short count divided by its GC-corrected long count, centered on the mean of the library. A bin with no long fragment has no ratio.
+
 #+begin_src snakemake
 rule frag_ratio_normalize:
     message:
@@ -2244,7 +2311,8 @@ rule frag_ratio_normalize:
 # -----------------------------------------------------------------------------
 # make_ratios.R
 # Per-bin DELFI short/long fragment ratio, centered within each library.
-# Input : frags_tsv  — long counts (library, len_class, chr, start, end, gc, count)
+# Input : frags_tsv  — long counts (library, len_class, chr, start, end, gc,
+#         count, count_raw); the ratio uses count, the GC-corrected one
 # Output: ratios_tsv — library, chr, start, end, fract, ratio.centered
 # -----------------------------------------------------------------------------
 
@@ -2283,6 +2351,7 @@ ratios_tsv <- args[2]
 #' @return Tibble with columns library, chr, start, end, fract, ratio.centered.
 compute_ratios <- function(frags) {
   frags %>%
+    select(library, len_class, chr, start, end, count) %>%
     mutate_at(vars(start, end, count), as.numeric) %>%
     pivot_wider(names_from = len_class, values_from = count,
                 values_fn = function(x) mean(x)) %>%
@@ -2320,6 +2389,8 @@ The extractor and the matrix step are adapted from =extract_5p_motifs.sh= and =a
 Config =end_motif.max_ends= caps the number of ends counted per library; =null= (the default) counts every end. When set and the BAM holds more qualifying reads, =samtools view --subsample= keeps a fraction =max_ends / qualifying reads=, chosen by a hash of the read name with =end_motif.seed=, so both mates of a pair are kept or dropped together and the whole genome is sampled. The count is therefore about =max_ends=, not exactly. The option exists because the Lo group reports that classifier AUC stops improving above some number of ends; no value is set by default.
 
 **** End-motif counts
+The first 4 reference bases at the 5′ end of a read are its end motif. The step counts the 256 motifs per library, with ends that hold another letter counted as =OTHER=.
+
 #+begin_src snakemake
 rule frag_end_motifs:
     message:
@@ -2562,6 +2633,8 @@ if __name__ == "__main__":
 
 *** Fragment length histograms
 **** Per-library histogram
+The number and the fraction of fragments at each length, from the shortest to the longest length set by =length_hist= in the config (30 to 700 bp when unset).
+
 #+begin_src snakemake
 rule frag_length_hist:
     message:
@@ -2670,6 +2743,8 @@ fwrite(hist_dt, out_tsv, sep = "\t")
 #+end_src
 
 **** Frequency matrix
+The per-library histograms are joined into two tables of libraries by fragment length, one of counts and one of fractions.
+
 #+begin_src snakemake
 rule frag_length_freq_matrix:
     message:
@@ -2786,7 +2861,7 @@ write.csv(freq_mat, out_freqs)
 
 *** DELFI features
 **** Arm z-scores
-Computes LOESS GC-corrected fragment counts per chromosome arm, then z-scores against a healthy reference cohort. Adapted from [[https://doi.org/10.1038/s41467-021-24994-w][Mathios et al. 2021]] via nf1_fragmentomics =delfi_armz.R=. Produces 38-39 features per sample (one per non-acrocentric autosomal arm).
+Computes LOESS GC-corrected fragment counts per chromosome arm, then z-scores against a healthy reference cohort. The input is the number of fragments per bin (=count_raw=), as in the LUCAS code (=04-getZscores.r=). The LOESS step corrects for GC itself, and the weights of the GC step would remove a gain or loss of a whole chromosome. Adapted from [[https://doi.org/10.1038/s41467-021-24994-w][Mathios et al. 2021]] via nf1_fragmentomics =delfi_armz.R=. Produces 38-39 features per sample (one per non-acrocentric autosomal arm).
 
 #+begin_src snakemake
 rule frag_arm_zscores:
@@ -2877,13 +2952,14 @@ acro_chroms   <- setdiff(autosomes, noacro_chroms)
 # SECTION: WORK FUNCTIONS
 # =============================================================================
 
-#' Sum short + long counts to a total per bin.
-#' @param counts Tibble (library, chr, start, end, gc, count).
+#' Sum the short and long numbers of fragments (count_raw) per bin. The
+#' GC-corrected count is not read: loess_correct() corrects for GC here.
+#' @param counts Tibble (library, chr, start, end, gc, count_raw).
 #' @return Tibble of per-bin total counts.
 summarize_bin_counts <- function(counts) {
   counts %>%
     group_by(library, chr, start, end, gc) %>%
-    summarize(count = sum(count), .groups = "drop")
+    summarize(count = sum(count_raw), .groups = "drop")
 }
 
 #' Build non-acrocentric arm boundaries (wide) from cytobands.
@@ -4698,9 +4774,9 @@ rule all:
             f"{D_FRAG}/frags/{{ref_name}}.healthy_med.rds",
             ref_name=frag_ref_names,
         ),
-        # Sampled fragment BEDs
+        # GC-weighted fragment BEDs
         expand(
-            f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.sampled_frag.bed",
+            f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.weighted_frag.bed",
             library_id=FRAG_LIBRARY_IDS,
             ref_name=frag_ref_names,
         ),
@@ -5718,7 +5794,7 @@ def test_wrong_header_fails(tmp_path):
     assert "expected chr start end arm gc map blacklisted_bases" in res.stderr
 #+end_src
 
-Our frag alignment tests run the alignment script on read pairs cut from a 3 kb synthetic contig. One pair is written twice under two names, so one copy must be marked duplicate, and every read must carry the read group of its library.
+Our frag alignment tests run the alignment script on read pairs cut from a 3 kb synthetic contig. One pair is written twice under two names, so one copy must be marked duplicate, and every read must carry the read group of its library. A further test records the command lines of one alignment and asserts that BWA MEM gets a fixed batch size and that the threads of the four piped programs add up to the threads of the rule.
 
 #+begin_src python :tangle ./tests/unit/test_align.py :mkdirp yes
 """Known-answer tests for scripts/bwa_mem_markdup_stream.sh.
@@ -5729,6 +5805,7 @@ copies are duplicates of one molecule, and samtools markdup must flag exactly
 one copy (both of its reads).
 """
 
+import os
 import random
 import shutil
 import subprocess
@@ -5756,7 +5833,7 @@ def fastq(name, seq):
     return f"@{name}\n{seq}\n+\n{'I' * len(seq)}\n"
 
 
-def align(tmp_path, library_id="libA"):
+def align(tmp_path, library_id="libA", threads=2):
     fa = tmp_path / "ref.fa"
     fa.write_text(">chrT\n" + REF + "\n")
     subprocess.run(["bwa", "index", str(fa)], check=True, capture_output=True)
@@ -5768,7 +5845,7 @@ def align(tmp_path, library_id="libA"):
             f2.write(fastq(name, frag[-READ_LEN:].translate(COMPLEMENT)[::-1]))
     bam = tmp_path / "out.bam"
     res = subprocess.run(
-        ["bash", str(SCRIPT), str(fa), str(r1), str(r2), str(bam), "2", library_id],
+        ["bash", str(SCRIPT), str(fa), str(r1), str(r2), str(bam), str(threads), library_id],
         capture_output=True,
         text=True,
     )
@@ -5818,6 +5895,43 @@ def test_every_read_carries_the_read_group_of_its_library(tmp_path):
     assert all("RG:Z:libA" in rec[11:] for rec in recs)
 
 
+def logged_calls(tmp_path, monkeypatch, threads):
+    """Command lines of bwa and samtools in one alignment with a thread budget."""
+    shims = tmp_path / "shims"
+    shims.mkdir()
+    log = tmp_path / "calls.log"
+    for tool in ("bwa", "samtools"):
+        shim = shims / tool
+        shim.write_text(
+            f'#!/usr/bin/env bash\necho "{tool} $*" >> "{log}"\n'
+            f'exec "{shutil.which(tool)}" "$@"\n'
+        )
+        shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shims}:{os.environ['PATH']}")
+    res, _ = align(tmp_path, threads=threads)
+    assert res.returncode == 0, res.stderr
+    return [line.split() for line in log.read_text().splitlines()]
+
+
+def option(call, flag):
+    return int(call[call.index(flag) + 1])
+
+
+@pytest.mark.parametrize("threads", [8, 25])
+def test_batch_size_is_fixed_and_the_pipe_stays_within_its_threads(
+    tmp_path, monkeypatch, threads
+):
+    calls = logged_calls(tmp_path, monkeypatch, threads)
+    mem = next(c for c in calls if c[:2] == ["bwa", "mem"])
+    # Without -K the batch grows with -t, and so can the insert size estimate.
+    assert option(mem, "-K") == 100_000_000
+    stages = [c for c in calls if c[1] in ("fixmate", "sort", "markdup")]
+    assert len(stages) == 3
+    # samtools -@ counts the threads beyond the main one.
+    used = option(mem, "-t") + sum(1 + option(c, "-@") for c in stages)
+    assert used == threads
+
+
 def test_a_call_without_the_library_id_fails(tmp_path):
     res = subprocess.run(
         ["bash", str(SCRIPT), "ref.fa", "r1.fq", "r2.fq", str(tmp_path / "o.bam"), "2"],
@@ -5828,12 +5942,12 @@ def test_a_call_without_the_library_id_fails(tmp_path):
     assert "Usage" in res.stderr
 #+end_src
 
-Our frag fragment-BED tests run the BAM-to-fragment-BED script on a coordinate-sorted BAM built from hand-written read pairs on a 400 bp synthetic contig, and count the expected GC fraction of each fragment from the contig slice. Two pairs whose mates are adjacent in the BAM give two rows. A pair with another read between its mates gives one row. A read whose mate is absent from the BAM gives no row.
+Our frag fragment-BED tests run the BAM-to-fragment-BED script on a coordinate-sorted BAM built from hand-written read pairs on a 2.4 kb synthetic contig, and count the expected GC fraction of each fragment from the contig slice. Two pairs whose mates are adjacent in the BAM give two rows. A pair with another read between its mates gives one row. A read whose mate is absent from the BAM gives no row. A pair whose second read ends inside the first gives a fragment that ends with the first read, in either record order. A fragment of 1,000 bp is kept and one of 1,001 bp is dropped.
 
 #+begin_src python :tangle ./tests/unit/test_frag_bed.py :mkdirp yes
 """Known-answer tests for scripts/bam_to_frag_bed.sh.
 
-A 400 bp synthetic contig and hand-written SAM records give the expected
+A 2.4 kb synthetic contig and hand-written SAM records give the expected
 fragment rows: chr, start, end (0-based, half-open), GC fraction and length.
 The expected GC fraction is counted here from the contig slice, independent of
 the script's bedtools route. The BAM is coordinate-sorted and indexed, as
@@ -5851,7 +5965,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "bam_to_frag_bed.sh"
 READ_LEN = 30
 _RNG = random.Random(11)
-REF = "".join(_RNG.choice("ACGT") for _ in range(400))
+REF = "".join(_RNG.choice("ACGT") for _ in range(2400))
 
 pytestmark = pytest.mark.skipif(
     not (shutil.which("samtools") and shutil.which("bedtools")),
@@ -5881,7 +5995,7 @@ def run(tmp_path, sam_lines):
     subprocess.run(["samtools", "faidx", str(fa)], check=True)
     sam = tmp_path / "in.sam"
     sam.write_text(
-        "@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chrT\tLN:400\n"
+        "@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chrT\tLN:2400\n"
         + "".join(line + "\n" for line in sam_lines)
     )
     bam = tmp_path / "in.bam"
@@ -5934,13 +6048,35 @@ def test_no_row_for_a_read_whose_mate_is_absent(tmp_path):
     assert_rows(rows, [fragment(11, 121), fragment(201, 331)])
 
 
+@pytest.mark.parametrize("right", [11, 21])
+@pytest.mark.parametrize("short_first", [True, False])
+def test_the_fragment_ends_at_the_outer_end_of_the_pair(tmp_path, right, short_first):
+    # The read that starts second (or at the same base) is soft-clipped to 5
+    # bases and ends inside its mate, which ends at base 40.
+    long_flag, short_flag = (163, 83) if short_first else (99, 147)
+    sam = [
+        f"a\t{long_flag}\tchrT\t11\t60\t{READ_LEN}M\t=\t{right}\t0\t*\t*",
+        f"a\t{short_flag}\tchrT\t{right}\t60\t5M25S\t=\t11\t0\t*\t*",
+    ]
+    res, rows = run(tmp_path, sam[::-1] if short_first else sam)
+    assert res.returncode == 0, res.stderr
+    assert_rows(rows, [fragment(11, 11)])
+
+
+def test_a_fragment_longer_than_1000_bp_is_dropped(tmp_path):
+    # From base 11, the second read starts at 981 (1,000 bp) or 982 (1,001 bp).
+    res, rows = run(tmp_path, pair("a", 11, 981) + pair("b", 11, 982))
+    assert res.returncode == 0, res.stderr
+    assert_rows(rows, [fragment(11, 981)])
+
+
 def test_bam_without_reads_fails(tmp_path):
     res, _ = run(tmp_path, [])
     assert res.returncode != 0
     assert "zero reads" in res.stderr
 #+end_src
 
-The bin-count tests run the length-split script on fragments of 99, 100, 150, 151, 220, and 221 bp and assert that the short file holds 100 and 150 and the long file 151 and 220. They run the bin-count script on three bins and three fragments that each lie inside one bin, and the merge script on the count files of two libraries, with a third library's count file in the same folder that the merged table leaves out.
+The bin-count tests run the length-split script on fragments of 99, 100, 150, 151, 220, and 221 bp and assert that the short file holds 100 and 150 and the long file 151 and 220. They run the bin-count script on three bins and four weighted fragments, one of which crosses a bin edge, and assert the sum of the weights and the number of fragments that lie whole in each bin. They run the merge script on the count files of two libraries, with a third library's count file in the same folder that the merged table leaves out.
 
 #+begin_src python :tangle ./tests/unit/test_window_counts.py :mkdirp yes
 """Known-answer tests for the DELFI count scripts: scripts/frag_window_sum.sh,
@@ -5956,12 +6092,12 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 
 
 def row(length, gc="0.41"):
-    """One sampled-fragment row: chr, start, end, length, GC stratum."""
-    return f"chrT\t0\t{length}\t{length}\t{gc}\n"
+    """One weighted-fragment row: chr, start, end, length, GC stratum, weight."""
+    return f"chrT\t0\t{length}\t{length}\t{gc}\t1.2\n"
 
 
 def test_short_is_100_to_150_and_long_is_151_to_220(tmp_path):
-    frags = tmp_path / "sampled.bed"
+    frags = tmp_path / "weighted.bed"
     frags.write_text("".join(row(n) for n in (99, 100, 150, 151, 220, 221)))
     short, long_ = tmp_path / "short.bed", tmp_path / "long.bed"
     subprocess.run(
@@ -5973,33 +6109,49 @@ def test_short_is_100_to_150_and_long_is_151_to_220(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("bedtools"), reason="bedtools must be on PATH")
-def test_fragments_are_counted_in_their_bin(tmp_path):
+def test_a_bin_counts_the_fragments_it_holds_whole(tmp_path):
     bins = tmp_path / "bins.bed"
-    bins.write_text(
-        "chrT\t0\t1000\t0.41\nchrT\t1000\t2000\t0.45\nchrT\t2000\t3000\t0.50\n"
-    )
+    bins.write_text("chrT\t0\t1000\t0.41\nchrT\t1000\t2000\t0.45\nchrT\t2000\t3000\t0.50\n")
     frags = tmp_path / "short.bed"
     frags.write_text(
-        "chrT\t100\t250\t150\t0.40\n"
-        "chrT\t300\t440\t140\t0.41\n"
-        "chrT\t1200\t1330\t130\t0.40\n"
+        "chrT\t100\t250\t150\t0.4\t0.5\n"
+        "chrT\t860\t1000\t140\t0.41\t1.25\n"  # ends at the bin edge
+        "chrT\t950\t1090\t140\t0.41\t4\n"  # crosses the bin edge
+        "chrT\t1200\t1330\t130\t0.4\t0.75\n"
     )
     out = tmp_path / "counts.tmp"
     subprocess.run(
         ["bash", str(SCRIPTS / "frag_window_int.sh"), str(frags), str(bins), str(out)],
         check=True,
     )
+    # The last two columns are the sum of the weights and the number of fragments.
     assert out.read_text() == (
-        "chrT\t0\t1000\t0.41\t2\nchrT\t1000\t2000\t0.45\t1\nchrT\t2000\t3000\t0.50\t0\n"
+        "chrT\t0\t1000\t0.41\t1.750000\t2\n"
+        "chrT\t1000\t2000\t0.45\t0.750000\t1\n"
+        "chrT\t2000\t3000\t0.50\t0.000000\t0\n"
     )
 
 
-MERGE_HEADER = "library\tlen_class\tchr\tstart\tend\tgc\tcount"
+@pytest.mark.skipif(not shutil.which("bedtools"), reason="bedtools must be on PATH")
+def test_a_library_without_fragments_in_the_bins_counts_zero(tmp_path):
+    bins = tmp_path / "bins.bed"
+    bins.write_text("chrT\t0\t1000\t0.41\n")
+    frags = tmp_path / "short.bed"
+    frags.write_text("chrT\t1200\t1330\t130\t0.4\t0.75\n")
+    out = tmp_path / "counts.tmp"
+    subprocess.run(
+        ["bash", str(SCRIPTS / "frag_window_int.sh"), str(frags), str(bins), str(out)],
+        check=True,
+    )
+    assert out.read_text() == "chrT\t0\t1000\t0.41\t0.000000\t0\n"
+
+
+MERGE_HEADER = "library\tlen_class\tchr\tstart\tend\tgc\tcount\tcount_raw"
 MERGED_ROWS = [
-    "libA\tlong\tchrT\t0\t1000\t0.41\t7",
-    "libA\tshort\tchrT\t0\t1000\t0.41\t3",
-    "libB\tlong\tchrT\t0\t1000\t0.41\t8",
-    "libB\tshort\tchrT\t0\t1000\t0.41\t4",
+    "libA\tlong\tchrT\t0\t1000\t0.41\t7.5\t7",
+    "libA\tshort\tchrT\t0\t1000\t0.41\t3.5\t3",
+    "libB\tlong\tchrT\t0\t1000\t0.41\t8.5\t8",
+    "libB\tshort\tchrT\t0\t1000\t0.41\t4.5\t4",
 ]
 
 
@@ -6011,7 +6163,7 @@ def write_counts(tmp_path):
     files = []
     for (lib, length), n in values.items():
         path = counts / f"{lib}.chrT.cnt_{length}.tmp"
-        path.write_text(f"chrT\t0\t1000\t0.41\t{n}\n")
+        path.write_text(f"chrT\t0\t1000\t0.41\t{n}.5\t{n}\n")
         files.append(path)
     return counts, files
 
@@ -6420,12 +6572,13 @@ def expected_z():
 
 def run(tmp_path, healthy, chrom="chr1"):
     counts = tmp_path / "frag_counts.tsv"
-    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount"]
+    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount\tcount_raw"]
     for lib, totals in COUNTS.items():
         for (start, end, _arm), total in zip(BINS, totals):
-            # The script sums the short and long counts of a bin.
-            rows.append(f"{lib}\tshort\t{chrom}\t{start}\t{end}\t0.4\t10")
-            rows.append(f"{lib}\tlong\t{chrom}\t{start}\t{end}\t0.4\t{total - 10}")
+            # The script sums the short and long numbers of fragments of a bin
+            # (count_raw). The GC-weighted counts (count) must not be read.
+            rows.append(f"{lib}\tshort\t{chrom}\t{start}\t{end}\t0.4\t{start + 7}\t10")
+            rows.append(f"{lib}\tlong\t{chrom}\t{start}\t{end}\t0.4\t{end + 3}\t{total - 10}")
     counts.write_text("\n".join(rows) + "\n")
     cytoband = tmp_path / "cytoband.txt"
     cytoband.write_text(f"{chrom}\t0\t100\tp11\tgneg\n{chrom}\t100\t300\tq11\tgneg\n")
@@ -6693,7 +6846,7 @@ def test_table_s1_with_a_missing_row_or_a_wrong_sum_is_refused():
         parse_table(table_text(value="0.0050"))
 #+end_src
 
-The ratio tests give [[file:scripts/make_ratios.R][=scripts/make_ratios.R=]] short and long counts of two libraries in two bins and assert the short/long ratio and its value centered within the library. A third test adds two bins that hold no long fragment and asserts that they get no ratio and that the other bins are centered on their own mean. They give [[file:scripts/ratio_row_normalize.R][=scripts/ratio_row_normalize.R=]] ratios of 1, 2, 3 and 2, 4, 6 in three bins, which both become -1, 0, 1, with a chrX bin and a bin that one library lacks, which are dropped.
+The ratio tests give [[file:scripts/make_ratios.R][=scripts/make_ratios.R=]] short and long counts of two libraries in two bins and assert that the short/long ratio comes from the GC-weighted counts, and its value centered within the library. A third test adds two bins that hold no long fragment and asserts that they get no ratio and that the other bins are centered on their own mean. They give [[file:scripts/ratio_row_normalize.R][=scripts/ratio_row_normalize.R=]] ratios of 1, 2, 3 and 2, 4, 6 in three bins, which both become -1, 0, 1, with a chrX bin and a bin that one library lacks, which are dropped.
 
 #+begin_src python :tangle ./tests/unit/test_ratios.py :mkdirp yes
 """Known-answer tests for scripts/make_ratios.R and
@@ -6720,15 +6873,15 @@ def rscript(name, *args):
 def test_ratio_is_short_over_long_centered_within_each_library(tmp_path):
     counts = tmp_path / "chrT.frag_counts.tsv"
     counts.write_text(
-        "library\tlen_class\tchr\tstart\tend\tgc\tcount\n"
-        "libA\tshort\tchr1\t0\t100\t0.41\t10\n"
-        "libA\tlong\tchr1\t0\t100\t0.41\t20\n"
-        "libA\tshort\tchr1\t100\t200\t0.45\t30\n"
-        "libA\tlong\tchr1\t100\t200\t0.45\t20\n"
-        "libB\tshort\tchr1\t0\t100\t0.41\t5\n"
-        "libB\tlong\tchr1\t0\t100\t0.41\t10\n"
-        "libB\tshort\tchr1\t100\t200\t0.45\t5\n"
-        "libB\tlong\tchr1\t100\t200\t0.45\t20\n"
+        "library\tlen_class\tchr\tstart\tend\tgc\tcount\tcount_raw\n"
+        "libA\tshort\tchr1\t0\t100\t0.41\t10\t99\n"
+        "libA\tlong\tchr1\t0\t100\t0.41\t20\t99\n"
+        "libA\tshort\tchr1\t100\t200\t0.45\t30\t99\n"
+        "libA\tlong\tchr1\t100\t200\t0.45\t20\t99\n"
+        "libB\tshort\tchr1\t0\t100\t0.41\t5\t99\n"
+        "libB\tlong\tchr1\t0\t100\t0.41\t10\t99\n"
+        "libB\tshort\tchr1\t100\t200\t0.45\t5\t99\n"
+        "libB\tlong\tchr1\t100\t200\t0.45\t20\t99\n"
     )
     out = tmp_path / "chrT.ratios.tsv"
     rscript("make_ratios.R", counts, out)
@@ -6752,12 +6905,12 @@ def test_ratio_is_short_over_long_centered_within_each_library(tmp_path):
 
 
 def test_a_bin_without_long_fragments_has_no_ratio_and_spares_the_others(tmp_path):
-    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount"]
+    rows = ["library\tlen_class\tchr\tstart\tend\tgc\tcount\tcount_raw"]
     # Short and long counts per bin; bin 3 has 0/0 and bin 4 has 5/0.
     for i, (short, long) in enumerate(((10, 20), (30, 20), (0, 0), (5, 0))):
         for len_class, n in (("short", short), ("long", long)):
             rows.append(
-                f"libA\t{len_class}\tchr1\t{i * 100}\t{i * 100 + 100}\t0.4\t{n}"
+                f"libA\t{len_class}\tchr1\t{i * 100}\t{i * 100 + 100}\t0.4\t{n}\t{n}"
             )
     counts = tmp_path / "chrT.frag_counts.tsv"
     counts.write_text("\n".join(rows) + "\n")
@@ -6833,11 +6986,11 @@ def test_uniform_is_one_single_motif_is_zero_two_equal_motifs_is_one_eighth(tmp_
     assert got["two"] == pytest.approx(0.125, abs=1e-6)
 #+end_src
 
-The GC-step tests assert the fraction of fragments per two-decimal GC stratum from [[file:scripts/gc_distro.R][=scripts/gc_distro.R=]] (with a library id that holds a dot), and the median fraction per stratum over two libraries from [[file:scripts/make_healthy_gc_summary.R][=scripts/make_healthy_gc_summary.R=]]. For [[file:scripts/sample_frags_by_gc.R][=scripts/sample_frags_by_gc.R=]] they assert properties that do not depend on the sampling weights: the output has one row per input fragment of a stratum in the healthy table, fragments of other strata are dropped, and two runs give the same file.
+The GC-step tests assert the fraction of fragments per chromosome and two-decimal GC stratum from [[file:scripts/gc_distro.R][=scripts/gc_distro.R=]] (with a library id that holds a dot, and with fragments outside 100 to 220 bp and GC 0.20 to 0.80 that must not count), and the median fraction over two libraries from [[file:scripts/make_healthy_gc_summary.R][=scripts/make_healthy_gc_summary.R=]]. For [[file:scripts/weight_frags_by_gc.R][=scripts/weight_frags_by_gc.R=]] they assert that a weight is the healthy fraction divided by the library's own fraction, that the weighted GC distribution equals the healthy one, that the weights are set within each chromosome, that a fragment with no healthy target is dropped, and that a library used as its own healthy reference gets a weight of 1 for all its fragments.
 
 #+begin_src python :tangle ./tests/unit/test_gc_steps.py :mkdirp yes
 """Tests for the fragment GC steps: scripts/gc_distro.R,
-scripts/make_healthy_gc_summary.R and scripts/sample_frags_by_gc.R."""
+scripts/make_healthy_gc_summary.R and scripts/weight_frags_by_gc.R."""
 
 import shutil
 import subprocess
@@ -6857,32 +7010,47 @@ def rscript(name, *args):
     subprocess.run(["Rscript", str(SCRIPTS / name), *map(str, args)], check=True)
 
 
-def write_frag_bed(path, gcs):
-    """One fragment row per GC value: chr, start, end, GC fraction, length."""
+def write_frag_bed(path, frags):
+    """One row per (chr, GC fraction, length): chr, start, end, GC fraction, length."""
     path.write_text(
-        "".join(f"chrT\t{i * 10}\t{i * 10 + 150}\t{gc}\t150\n" for i, gc in enumerate(gcs))
+        "".join(
+            f"{chrom}\t{i * 10}\t{i * 10 + length}\t{gc:.6f}\t{length}\n"
+            for i, (chrom, gc, length) in enumerate(frags)
+        )
     )
 
 
-def test_gc_distribution_is_the_fraction_of_fragments_per_two_decimal_stratum(tmp_path):
+def test_gc_distribution_is_the_fraction_per_chromosome_and_stratum(tmp_path):
     # The library id is the file name without .{ref_name}.frag.bed; it may hold a dot.
     bed = tmp_path / "kh_01.rep2.chrT.frag.bed"
-    write_frag_bed(bed, ["0.400000", "0.404000", "0.410000", "0.500000"])
+    write_frag_bed(
+        bed,
+        [("chrT", 0.40, 100), ("chrT", 0.404, 220), ("chrT", 0.41, 150), ("chrU", 0.40, 150)]
+        # Not counted: too short, too long, and GC strata below 0.20 and above 0.80.
+        + [("chrT", 0.40, 99), ("chrT", 0.40, 221), ("chrT", 0.194, 150), ("chrT", 0.806, 150)],
+    )
     out = tmp_path / "gc_distro.csv"
     rscript("gc_distro.R", bed, out)
     got = pd.read_csv(out)
-    assert list(got.columns) == ["library_id", "gc_strata", "fract_frags"]
+    assert list(got.columns) == ["library_id", "chr", "gc_strata", "fract_frags"]
     assert got["library_id"].tolist() == ["kh_01.rep2"] * 3
-    assert got["gc_strata"].tolist() == pytest.approx([0.40, 0.41, 0.50])
+    assert got["chr"].tolist() == ["chrT", "chrT", "chrU"]
+    assert got["gc_strata"].tolist() == pytest.approx([0.40, 0.41, 0.40])
     assert got["fract_frags"].tolist() == pytest.approx([0.5, 0.25, 0.25])
 
 
-def test_healthy_summary_is_the_median_fraction_per_stratum(tmp_path):
+def write_distro(path, rows):
+    pd.DataFrame(rows, columns=["library_id", "chr", "gc_strata", "fract_frags"]).to_csv(
+        path, index=False
+    )
+
+
+def test_healthy_summary_is_the_median_fraction_per_chromosome_and_stratum(tmp_path):
     # The folder name holds a space: each input is its own argument.
     (tmp_path / "gc distros").mkdir()
     a, b = tmp_path / "gc distros" / "libA.csv", tmp_path / "gc distros" / "libB.csv"
-    a.write_text("library_id,gc_strata,fract_frags\nlibA,0.4,0.5\nlibA,0.41,0.25\nlibA,0.5,0.25\n")
-    b.write_text("library_id,gc_strata,fract_frags\nlibB,0.4,0.3\nlibB,0.41,0.6\nlibB,0.5,0.1\n")
+    write_distro(a, [("libA", "chrT", 0.4, 0.5), ("libA", "chrT", 0.5, 0.25), ("libA", "chrU", 0.4, 0.25)])
+    write_distro(b, [("libB", "chrT", 0.4, 0.3), ("libB", "chrT", 0.5, 0.6), ("libB", "chrU", 0.4, 0.1)])
     rds, csv = tmp_path / "healthy_med.rds", tmp_path / "healthy_med.csv"
     rscript("make_healthy_gc_summary.R", rds, a, b)
     subprocess.run(
@@ -6890,40 +7058,63 @@ def test_healthy_summary_is_the_median_fraction_per_stratum(tmp_path):
         check=True,
     )
     got = pd.read_csv(csv)
-    assert list(got.columns) == ["gc_strata", "med_frag_fract"]
-    assert got["gc_strata"].tolist() == pytest.approx([0.40, 0.41, 0.50])
+    assert list(got.columns) == ["chr", "gc_strata", "med_frag_fract"]
+    assert got["chr"].tolist() == ["chrT", "chrT", "chrU"]
+    assert got["gc_strata"].tolist() == pytest.approx([0.4, 0.5, 0.4])
     assert got["med_frag_fract"].tolist() == pytest.approx([0.4, 0.425, 0.175])
 
 
-def test_resample_keeps_the_row_count_drops_unknown_strata_and_is_seeded(tmp_path):
+def weight(tmp_path, frags, healthy_frags):
+    """Weighted fragments of libA against one healthy library, by the three GC scripts."""
+    distros = {}
+    for lib, rows in (("libA", frags), ("healthy", healthy_frags)):
+        bed = tmp_path / f"{lib}.chrT.frag.bed"
+        write_frag_bed(bed, rows)
+        distros[lib] = tmp_path / f"{lib}.csv"
+        rscript("gc_distro.R", bed, distros[lib])
     rds = tmp_path / "healthy_med.rds"
-    subprocess.run(
-        [
-            "Rscript",
-            "-e",
-            "saveRDS(data.frame(gc_strata = c(0.4, 0.5), "
-            f'med_frag_fract = c(0.75, 0.25)), "{rds}")',
-        ],
-        check=True,
-    )
-    bed = tmp_path / "libA.chrT.frag.bed"
-    # 20 fragments at GC 0.40, 10 at 0.50, and 10 at 0.60, a stratum the
-    # healthy table does not hold.
-    write_frag_bed(bed, ["0.400000"] * 20 + ["0.500000"] * 10 + ["0.600000"] * 10)
-    out1, out2 = tmp_path / "sampled1.bed", tmp_path / "sampled2.bed"
-    rscript("sample_frags_by_gc.R", rds, bed, out1)
-    rscript("sample_frags_by_gc.R", rds, bed, out2)
-    assert out1.read_text() == out2.read_text()
-    got = pd.read_csv(out1, sep="\t", header=None)
-    got.columns = ["chr", "start", "end", "len", "gc_strata"]
-    assert len(got) == 30
-    assert set(got["gc_strata"].round(2)) <= {0.4, 0.5}
-    # Each sampled row is one of the 30 input fragments of a known stratum.
-    assert set(got["start"]) <= set(range(0, 300, 10))
-    assert (got["end"] - got["start"]).eq(150).all() and got["len"].eq(150).all()
+    rscript("make_healthy_gc_summary.R", rds, distros["healthy"])
+    out = tmp_path / "weighted.bed"
+    rscript("weight_frags_by_gc.R", rds, distros["libA"], tmp_path / "libA.chrT.frag.bed", out)
+    got = pd.read_csv(out, sep="\t", header=None)
+    got.columns = ["chr", "start", "end", "len", "gc_strata", "weight"]
+    return got
+
+
+# 20, 10, and 10 fragments at GC 0.40, 0.50, and 0.60.
+LIB_A = [("chrT", gc, 150) for gc, n in ((0.40, 20), (0.50, 10), (0.60, 10)) for _ in range(n)]
+
+
+def test_weight_is_the_healthy_fraction_over_the_library_fraction(tmp_path):
+    # The healthy library has fractions 0.3 and 0.7 at GC 0.40 and 0.50, and no
+    # fragment at 0.60, so those 10 fragments of libA have no target.
+    healthy = [("chrT", 0.40, 150)] * 3 + [("chrT", 0.50, 150)] * 7
+    too_long = [("chrT", 0.40, 221)]
+    got = weight(tmp_path, LIB_A + too_long, healthy)
+    # In the order of the fragment BED, each fragment once.
+    assert got["start"].tolist() == [i * 10 for i in range(30)]
+    assert (got["end"] - got["start"]).eq(got["len"]).all()
+    assert got["weight"].tolist() == pytest.approx([0.3 / 0.5] * 20 + [0.7 / 0.25] * 10)
+    # The weighted GC distribution is the healthy one.
+    share = got.groupby(got["gc_strata"].round(2))["weight"].sum() / got["weight"].sum()
+    assert share.to_dict() == pytest.approx({0.4: 0.3, 0.5: 0.7})
+
+
+def test_weights_are_set_within_each_chromosome(tmp_path):
+    # Same GC in both chromosomes, but the healthy library has 3 of 4 fragments
+    # on chrT and libA has 1 of 2.
+    healthy = [("chrT", 0.40, 150)] * 3 + [("chrU", 0.40, 150)]
+    got = weight(tmp_path, [("chrT", 0.40, 150), ("chrU", 0.40, 150)], healthy)
+    assert got["weight"].tolist() == pytest.approx([1.5, 0.5])
+
+
+def test_a_library_that_is_its_own_healthy_reference_is_unchanged(tmp_path):
+    got = weight(tmp_path, LIB_A, LIB_A)
+    assert len(got) == len(LIB_A)
+    assert got["weight"].tolist() == pytest.approx([1.0] * len(LIB_A))
 #+end_src
 
-The config-schema tests check that [[file:config/test.yaml][=config/test.yaml=]] and [[file:config/common.yaml][=config/common.yaml=]] pass [[file:config/config.schema.yaml][=config/config.schema.yaml=]], that the template sets each declared key, that 11 wrong configs fail (a missing required key, no healthy library, a healthy library listed twice, zero concurrency, two references, a reference name with a dot, =max_ends= of 0 or as text, an unknown nested key, a non-integer component count), and that the schema declares exactly the top-level keys [[file:workflows/test.smk][=workflows/test.smk=]] reads.
+The config-schema tests check that [[file:config/test.yaml][=config/test.yaml=]] and [[file:config/common.yaml][=config/common.yaml=]] pass [[file:config/config.schema.yaml][=config/config.schema.yaml=]], that the template sets each declared key, that 12 wrong configs fail (a missing required key, no healthy library, a healthy library listed twice, zero concurrency, two references, a reference name with a dot, =max_ends= of 0 or as text, an unknown nested key, a non-integer component count, a length histogram past 1,000 bp), and that the schema declares exactly the top-level keys [[file:workflows/test.smk][=workflows/test.smk=]] reads.
 
 #+begin_src python :tangle ./tests/unit/test_config_schema.py :mkdirp yes
 """config/config.schema.yaml: the committed configs pass, wrong configs fail,
@@ -7001,6 +7192,7 @@ WRONG = {
     "unknown key under directories": put(["directories", "tmp"], "/tmp"),
     "unknown key under end_motif": put(["end_motif", "n_motif"], 4),
     "non-integer component count": put(["nmf", "n_components"], 2.5),
+    "histogram beyond the longest fragment": put(["length_hist"], {"end": 1001}),
 }
 
 
@@ -7054,17 +7246,17 @@ FILES=(
   frags/lib001.chr22.gc_distro.csv
   frags/lib001.chr22.norm_long.bed
   frags/lib001.chr22.norm_short.bed
-  frags/lib001.chr22.sampled_frag.bed
+  frags/lib001.chr22.weighted_frag.bed
   frags/lib002.chr22.frag.bed
   frags/lib002.chr22.gc_distro.csv
   frags/lib002.chr22.norm_long.bed
   frags/lib002.chr22.norm_short.bed
-  frags/lib002.chr22.sampled_frag.bed
+  frags/lib002.chr22.weighted_frag.bed
   frags/lib003.chr22.frag.bed
   frags/lib003.chr22.gc_distro.csv
   frags/lib003.chr22.norm_long.bed
   frags/lib003.chr22.norm_short.bed
-  frags/lib003.chr22.sampled_frag.bed
+  frags/lib003.chr22.weighted_frag.bed
   histograms/chr22.count_histogram.csv
   histograms/chr22.freq_histogram.csv
   histograms/lib001.chr22.length_hist.tsv
@@ -7175,11 +7367,11 @@ A single healthy library, kh_01 (NovaSeq X), run through the whole module on the
 
 [2026-12-31 Thu] kh_01 was run again with v3.0.0, with outputs under =/mnt/data/projects/cfdna/frag-v3.0.0/=. All 29 of 29 steps completed in 4 h 25 min. The fragment BED holds 144,289,016 fragments. On chr21 it has 1,837,456 rows for the 1,837,456 read pairs of the filtered BAM, where the run of [2026-03-24 Tue] had 421,699 rows for 1,508,725 pairs. The short/long ratio has a mean of 0.282 over the 487 bins, and it was 1.25 in the March run, whose fragment BED had lost most long fragments. Ratios, bin counts, and length histograms under =/mnt/data/projects/cfdna/frag/= are superseded by this run.
 
-Four measurements of the v3.0.0 run bear on the open method questions.
+Four measurements of the v3.0.0 run are the basis of the changes in v4.0.0.
 - GC step: kh_01 is its own healthy reference here, so a correction toward the reference would leave its GC distribution as it is. The resampling moved 14.2% of the fragments to another GC stratum. The bin ratios correlate at 0.989 with the ratios computed without the GC step.
 - Fragment ends: for 6,028 of the 1,837,456 chr21 pairs (0.33%) the read that starts second ends first, and the row stops at its end, 24 bp short on average. The length class changes for 1,284 of them.
 - Longest fragments: 6,747 rows (0.005%) are longer than 1,000 bp, and the longest is 245 Mb.
-- Bin edges: 7,530 of 115.6 million counted fragments span two bins and are counted in both. Counting fragments of 221 to 250 bp as long as well lowers the mean ratio from 0.289 to 0.285, and the bins keep their order (r = 1.000).
+- Bin edges: 7,530 of 115.6 million counts come from fragments that cross a bin edge, which are counted on both sides of it. Counting fragments of 221 to 250 bp as long as well lowers the mean ratio from 0.289 to 0.285, and the bins keep their order (r = 1.000).
 
 #+begin_example
 snakemake -s workflows/cfdna-test.smk --configfile config/cfdna-test.yaml --use-conda --cores 32
@@ -7413,9 +7605,9 @@ rule all:
             f"{D_FRAG}/frags/{{ref_name}}.healthy_med.rds",
             ref_name=frag_ref_names,
         ),
-        # Sampled fragment BEDs
+        # GC-weighted fragment BEDs
         expand(
-            f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.sampled_frag.bed",
+            f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.weighted_frag.bed",
             library_id=FRAG_LIBRARY_IDS,
             ref_name=frag_ref_names,
         ),

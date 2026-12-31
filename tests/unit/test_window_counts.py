@@ -11,12 +11,12 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 
 
 def row(length, gc="0.41"):
-    """One sampled-fragment row: chr, start, end, length, GC stratum."""
-    return f"chrT\t0\t{length}\t{length}\t{gc}\n"
+    """One weighted-fragment row: chr, start, end, length, GC stratum, weight."""
+    return f"chrT\t0\t{length}\t{length}\t{gc}\t1.2\n"
 
 
 def test_short_is_100_to_150_and_long_is_151_to_220(tmp_path):
-    frags = tmp_path / "sampled.bed"
+    frags = tmp_path / "weighted.bed"
     frags.write_text("".join(row(n) for n in (99, 100, 150, 151, 220, 221)))
     short, long_ = tmp_path / "short.bed", tmp_path / "long.bed"
     subprocess.run(
@@ -34,33 +34,51 @@ def test_short_is_100_to_150_and_long_is_151_to_220(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("bedtools"), reason="bedtools must be on PATH")
-def test_fragments_are_counted_in_their_bin(tmp_path):
+def test_a_bin_counts_the_fragments_it_holds_whole(tmp_path):
     bins = tmp_path / "bins.bed"
     bins.write_text(
         "chrT\t0\t1000\t0.41\nchrT\t1000\t2000\t0.45\nchrT\t2000\t3000\t0.50\n"
     )
     frags = tmp_path / "short.bed"
     frags.write_text(
-        "chrT\t100\t250\t150\t0.40\n"
-        "chrT\t300\t440\t140\t0.41\n"
-        "chrT\t1200\t1330\t130\t0.40\n"
+        "chrT\t100\t250\t150\t0.4\t0.5\n"
+        "chrT\t860\t1000\t140\t0.41\t1.25\n"  # ends at the bin edge
+        "chrT\t950\t1090\t140\t0.41\t4\n"  # crosses the bin edge
+        "chrT\t1200\t1330\t130\t0.4\t0.75\n"
     )
     out = tmp_path / "counts.tmp"
     subprocess.run(
         ["bash", str(SCRIPTS / "frag_window_int.sh"), str(frags), str(bins), str(out)],
         check=True,
     )
+    # The last two columns are the sum of the weights and the number of fragments.
     assert out.read_text() == (
-        "chrT\t0\t1000\t0.41\t2\nchrT\t1000\t2000\t0.45\t1\nchrT\t2000\t3000\t0.50\t0\n"
+        "chrT\t0\t1000\t0.41\t1.750000\t2\n"
+        "chrT\t1000\t2000\t0.45\t0.750000\t1\n"
+        "chrT\t2000\t3000\t0.50\t0.000000\t0\n"
     )
 
 
-MERGE_HEADER = "library\tlen_class\tchr\tstart\tend\tgc\tcount"
+@pytest.mark.skipif(not shutil.which("bedtools"), reason="bedtools must be on PATH")
+def test_a_library_without_fragments_in_the_bins_counts_zero(tmp_path):
+    bins = tmp_path / "bins.bed"
+    bins.write_text("chrT\t0\t1000\t0.41\n")
+    frags = tmp_path / "short.bed"
+    frags.write_text("chrT\t1200\t1330\t130\t0.4\t0.75\n")
+    out = tmp_path / "counts.tmp"
+    subprocess.run(
+        ["bash", str(SCRIPTS / "frag_window_int.sh"), str(frags), str(bins), str(out)],
+        check=True,
+    )
+    assert out.read_text() == "chrT\t0\t1000\t0.41\t0.000000\t0\n"
+
+
+MERGE_HEADER = "library\tlen_class\tchr\tstart\tend\tgc\tcount\tcount_raw"
 MERGED_ROWS = [
-    "libA\tlong\tchrT\t0\t1000\t0.41\t7",
-    "libA\tshort\tchrT\t0\t1000\t0.41\t3",
-    "libB\tlong\tchrT\t0\t1000\t0.41\t8",
-    "libB\tshort\tchrT\t0\t1000\t0.41\t4",
+    "libA\tlong\tchrT\t0\t1000\t0.41\t7.5\t7",
+    "libA\tshort\tchrT\t0\t1000\t0.41\t3.5\t3",
+    "libB\tlong\tchrT\t0\t1000\t0.41\t8.5\t8",
+    "libB\tshort\tchrT\t0\t1000\t0.41\t4.5\t4",
 ]
 
 
@@ -77,7 +95,7 @@ def write_counts(tmp_path):
     files = []
     for (lib, length), n in values.items():
         path = counts / f"{lib}.chrT.cnt_{length}.tmp"
-        path.write_text(f"chrT\t0\t1000\t0.41\t{n}\n")
+        path.write_text(f"chrT\t0\t1000\t0.41\t{n}.5\t{n}\n")
         files.append(path)
     return counts, files
 
