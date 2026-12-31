@@ -17,7 +17,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "bam_to_frag_bed.sh"
 READ_LEN = 30
-REF = "".join(random.Random(11).choice("ACGT") for _ in range(400))
+_RNG = random.Random(11)
+REF = "".join(_RNG.choice("ACGT") for _ in range(400))
 
 pytestmark = pytest.mark.skipif(
     not (shutil.which("samtools") and shutil.which("bedtools")),
@@ -80,17 +81,24 @@ def test_one_row_per_pair_when_mates_are_adjacent(tmp_path):
     assert_rows(rows, [fragment(11, 121), fragment(201, 331)])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="bedtools bamtobed -bedpe pairs adjacent records only, and the script "
-    "passes it a coordinate-sorted BAM: a pair with another read between its "
-    "mates gives no fragment",
-)
 def test_one_row_per_pair_when_another_read_lies_between_the_mates(tmp_path):
     # Read 1 of pair b starts between the two reads of pair a.
     res, rows = run(tmp_path, pair("a", 11, 121) + pair("b", 41, 151))
     assert res.returncode == 0, res.stderr
     assert_rows(rows, [fragment(11, 121), fragment(41, 151)])
+
+
+def test_no_row_for_a_read_whose_mate_is_absent(tmp_path):
+    # The filter can remove one read of a pair (MAPQ, read regions). With such
+    # a read as the last record, bedtools bamtobed -bedpe writes a row built
+    # from the pair before it, so several lone reads are placed around the pairs.
+    lone = [
+        f"lone{i}\t97\tchrT\t{pos}\t60\t{READ_LEN}M\t=\t{pos + 100}\t0\t*\t*"
+        for i, pos in enumerate((5, 61, 150, 171, 240, 300, 345, 361))
+    ]
+    res, rows = run(tmp_path, pair("a", 11, 121) + pair("b", 201, 331) + lone)
+    assert res.returncode == 0, res.stderr
+    assert_rows(rows, [fragment(11, 121), fragment(201, 331)])
 
 
 def test_bam_without_reads_fails(tmp_path):

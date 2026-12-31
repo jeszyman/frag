@@ -124,7 +124,10 @@ frag/
 
 *** Change log
 - Development since last tag
-  - [2026-12-31 Thu] Unit tests added for the fragment BED, the bin counts, the length histograms, the ratios, the motif diversity score, the GC steps and the config schema (7 files, 30 tests). One test is marked as an expected failure: the fragment BED step gives no fragment for a read pair that has another read between its mates in the coordinate-sorted BAM. The schema rejects a healthy library listed twice. No pipeline output changes.
+- [2026-12-31 Thu] v3.0.0. The fragment BED holds every read pair of the filtered BAM.
+  - [2026-12-31 Thu] The fragment BED has one row for each read pair in the filtered BAM. =bedtools bamtobed -bedpe= joins two records only when they are next to each other in the BAM, and since commit 02c06ec (2026-03-12) the filtered BAM has been coordinate-sorted, so a pair with another read between its two reads gave no row. The loss grew with sequencing depth and with fragment length. The BAM-to-fragment-BED script now places the two reads of each pair next to each other with =samtools collate=, drops a read whose mate is absent from the BAM, and sorts the rows by chromosome, start, and end. On the chr22 fixture lib001 gives 2,297 rows for its 2,297 pairs (1,839 rows before) and lib002 gives 2,089 rows for its 2,089 pairs (1,650 before). The outputs computed from the fragment BED change (length histograms, GC steps, bin counts, ratios, arm z-scores, and NMF length features), and the end-motif outputs do not. Fragment BEDs written by v1.0.0, v2.0.0, and any commit from 02c06ec on hold a subset of the read pairs. Verified: 54 unit tests pass; fixture run completes; pins ok.
+  - [2026-12-31 Thu] Unit tests added for the fragment BED, the bin counts, the length histograms, the ratios, the motif diversity score, the GC steps and the config schema (7 files, 31 tests). The schema rejects a healthy library listed twice.
+- [2026-09-25 Fri] v2.0.0. Strand-aware end motifs, read regions on the autosomes outside the blacklist, hg38 DELFI bins, duplicate marking, and the biopipe standard.
   - [2026-09-24 Thu] Read regions, duplicates and bins (round 2 of v2). Every motif, motif-diversity, F-profile, fragment-length, ratio and arm z-score output changes. The filtered BAM keeps reads on chr1 to chr22 outside blacklisted bases (new rule [[file:workflows/frag.smk][=frag_read_regions=]], =bedtools subtract= of the blacklist, restoring the 2022 logic) instead of reads inside whole blacklist-free GC-filtered 5 Mb windows, which kept 1,573 Mb on kh_01 and no chrX; it also drops unmapped, secondary, duplicate and supplementary reads (=samtools view -q 30 -F 3332=). The alignment step marks duplicates (=samtools fixmate -m=, sort, =samtools markdup=). Fragment counts use DELFI 5 Mb bins rebuilt on hg38 by the Mathios 2021 rule (GC ≥ 0.3, Umap k100 mappability ≥ 0.9; 487 bins, 2.435 Gb; [[file:resources/data/delfi_bins_hg38.tsv][=resources/data/delfi_bins_hg38.tsv=]], built by [[file:tools/make_delfi_bins.py][=tools/make_delfi_bins.py=]]); config key [[file:config/config.schema.yaml][=delfi_bins=]] replaces =gc5mb=. On kh_01 (Validation) 11.9 % of primary reads are duplicates, the read regions keep 2.69 Gb of the 2.88 Gb of autosomes, 290,002,628 ends are counted (CC-end share 0.159, r = 0.9996 against round 1), and all 487 bins hold fragments. Verified: fixture run completes; kh_01 rerun exits 0.
   - [2026-09-24 Thu] Module contract and structure. Wrappers bind =R_FRAG= from the new key [[file:config/config.schema.yaml][=repo-dir=]] and rules run =R_FRAG/scripts/...=, so the module works when included from another directory; every rule declares a concurrency cost and the new key [[file:config/config.schema.yaml][=available-concurrency=]] sets the budget; the schema allows one reference and requires at least one healthy library, which must be among the selected libraries. The root [[file:Snakefile][=Snakefile=]] sets the fixture as its default target. Fixture pins hold across BLAS kernels (5 floating-point tables compared numerically) and fail when the pin file is truncated. New unit tests cover the read regions, the DELFI bins, the module contract and the subsampling, MAPQ, soft-clip and soft-mask cases of the end-motif extractor; =FRAG_REQUIRE_TOOLS=1= (set in CI) makes a missing tool an error. CI runs the fixture inside the env it builds, on node24 action versions. [[file:frag.org][=frag.org=]] follows the biopipe notebook skeleton (README, Repository setup with test-data tool, GitHub tests, LICENSE and CITATION blocks, processing Overview, Reference preparation, Reference, one Ideas). Snakemake is pinned to 9.21.0. Verified: unit tests pass; fixture run completes; pins ok.
   - [2026-09-24 Thu] End motifs are counted strand-aware from the reference at the 5′ end of every paired, primary, mapped, non-duplicate read with MAPQ ≥ 30 (=samtools view -q 30 -f 1 -F 3340=, both mates). The previous extraction keyed the end on read number (read 1's leftmost 4 bases, read 2's rightmost 4 bases reverse-complemented), so for every pair whose read 1 maps to the minus strand it returned the read's 3′ end, interior to the fragment whenever the fragment is longer than the read (about 40 % of motifs in Axel Hidalgo's measurement on one EM-seq library); its subsample was truncated in coordinate order, and it used MAPQ 60 and kept duplicates. [[file:scripts/frag_end_motifs.sh][=scripts/frag_end_motifs.sh=]] and [[file:scripts/frag_motif_matrix.py][=scripts/frag_motif_matrix.py=]] are adapted from the extractor by Axel Hidalgo, commit 7a5767ab1 (2026-09-18); rule =frag_sample_motifs= is now [[file:workflows/frag.smk][=frag_end_motifs=]], per-library outputs are =motifs/{library_id}.{ref_name}.motif_counts.tsv= (256 motifs plus =OTHER=), and a motif x library count matrix is written beside =all_motifs.tsv=. Config [[file:config/config.schema.yaml][=end_motif.max_ends=]] (null counts every end) and [[file:config/config.schema.yaml][=end_motif.seed=]] replace =n_motif= and =n_reads=. This changes every motif, motif-diversity and F-profile output, and changes the module interface, so v2.0.0 is the intended next tag. On the chr22 fixture lib001 counts 3,068 ends (CC-end share 0.121) and lib002 2,979 (0.105). On the full-genome healthy library kh_01 (Validation) every one of 192,998,342 qualifying reads is counted, CCCA, CCTG and CCAG lead the table (the old extraction had AAAA second), the CC-end share is 0.157 against 0.112 for the old extraction, and a 10 M =max_ends= subsample reproduces the all-ends fractions (r = 0.99998) with every chromosome sampled in proportion, where the old extraction sampled only chr1 to chr11. Verified: 10 known-answer unit tests pass; fixture run completes; kh_01 runs exit 0.
@@ -762,8 +765,8 @@ title: "frag: cell-free DNA fragmentomics pipeline"
 authors:
   - family-names: Szymanski
     given-names: Jeffrey
-version: 2.0.0
-date-released: 2026-09-25
+version: 3.0.0
+date-released: 2026-12-31
 license: MIT
 repository-code: "https://github.com/jeszyman/frag"
 #+end_src
@@ -1513,9 +1516,12 @@ set -euo pipefail
 # bam_to_frag_bed.sh
 # Convert a BAM of fixmated read pairs to a fragment-level BED with GC and length.
 # bedtools bamtobed -bedpe pairs two records only when they are adjacent in the
-# BAM. The pipeline passes the coordinate-sorted filtered BAM, so a pair with
-# another read between its mates gives no row.
-# Output columns: chr, start, end, gc_fraction, fragment_length
+# BAM, and the pipeline passes a coordinate-sorted BAM, so samtools collate
+# first puts the two reads of each pair next to each other. A read whose mate
+# is absent from the BAM is dropped before bedtools: as the last record it
+# would give a false row built from the pair before it.
+# Output columns: chr, start, end, gc_fraction, fragment_length, sorted by
+# chr, start, end so the rows do not depend on the order collate writes.
 # Usage: bam_to_frag_bed.sh <in.bam> <ref.fa> <out.bed>
 
 input_bam="$1"
@@ -1545,13 +1551,28 @@ if [[ -f "${params_fasta}.fai" ]]; then
   fi
 fi
 
-bedtools bamtobed -bedpe -i "$input_bam" \
+# Temp files of samtools collate and sort go to a scratch dir, as in
+# filter_alignments.sh, and are removed on exit.
+tmp_base="${TMPDIR_SAMTOOLS:-${TMPDIR:-/tmp}}"
+mkdir -p "$tmp_base"
+tmp_dir=$(mktemp -d "$tmp_base/bam_to_frag_bed.XXXXXX")
+trap 'rm -rf "$tmp_dir"' EXIT
+
+samtools collate -O -u "$input_bam" "$tmp_dir/collate" \
+  | samtools view -h - \
+  | awk -F'\t' '
+      /^@/ {print; next}
+      $1 == held_name {print held; print; held_name = ""; next}
+      {held = $0; held_name = $1}' \
+  | samtools view -u - \
+  | bedtools bamtobed -bedpe -i stdin \
   | awk '$1==$4 {print $0}' \
   | awk '$2 < $6 {print $0}' \
   | awk -v OFS='\t' '{print $1,$2,$6}' \
   | bedtools nuc -fi "$params_fasta" -bed stdin \
   | awk -v OFS='\t' '{print $1,$2,$3,$5,$12}' \
-  | sed '1d' > "$output_frag_bed"
+  | sed '1d' \
+  | LC_ALL=C sort -T "$tmp_dir" -k1,1 -k2,2n -k3,3n > "$output_frag_bed"
 
 # Postcondition: output BED must be non-empty.
 lines=$(wc -l < "$output_frag_bed")
@@ -4985,7 +5006,7 @@ def test_wrong_header_fails(tmp_path):
     assert "expected chr start end arm gc map blacklisted_bases" in res.stderr
 #+end_src
 
-Our frag fragment-BED tests run the BAM-to-fragment-BED script on a coordinate-sorted BAM built from hand-written read pairs on a 400 bp synthetic contig, and count the expected GC fraction of each fragment from the contig slice. Two pairs whose mates are adjacent in the BAM give two rows. A pair with another read between its mates gives no row, and the test of that case is marked as a strict expected failure (=xfail=).
+Our frag fragment-BED tests run the BAM-to-fragment-BED script on a coordinate-sorted BAM built from hand-written read pairs on a 400 bp synthetic contig, and count the expected GC fraction of each fragment from the contig slice. Two pairs whose mates are adjacent in the BAM give two rows. A pair with another read between its mates gives one row. A read whose mate is absent from the BAM gives no row.
 
 #+begin_src python :tangle ./tests/unit/test_frag_bed.py :mkdirp yes
 """Known-answer tests for scripts/bam_to_frag_bed.sh.
@@ -5007,7 +5028,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "bam_to_frag_bed.sh"
 READ_LEN = 30
-REF = "".join(random.Random(11).choice("ACGT") for _ in range(400))
+_RNG = random.Random(11)
+REF = "".join(_RNG.choice("ACGT") for _ in range(400))
 
 pytestmark = pytest.mark.skipif(
     not (shutil.which("samtools") and shutil.which("bedtools")),
@@ -5070,17 +5092,24 @@ def test_one_row_per_pair_when_mates_are_adjacent(tmp_path):
     assert_rows(rows, [fragment(11, 121), fragment(201, 331)])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="bedtools bamtobed -bedpe pairs adjacent records only, and the script "
-    "passes it a coordinate-sorted BAM: a pair with another read between its "
-    "mates gives no fragment",
-)
 def test_one_row_per_pair_when_another_read_lies_between_the_mates(tmp_path):
     # Read 1 of pair b starts between the two reads of pair a.
     res, rows = run(tmp_path, pair("a", 11, 121) + pair("b", 41, 151))
     assert res.returncode == 0, res.stderr
     assert_rows(rows, [fragment(11, 121), fragment(41, 151)])
+
+
+def test_no_row_for_a_read_whose_mate_is_absent(tmp_path):
+    # The filter can remove one read of a pair (MAPQ, read regions). With such
+    # a read as the last record, bedtools bamtobed -bedpe writes a row built
+    # from the pair before it, so several lone reads are placed around the pairs.
+    lone = [
+        f"lone{i}\t97\tchrT\t{pos}\t60\t{READ_LEN}M\t=\t{pos + 100}\t0\t*\t*"
+        for i, pos in enumerate((5, 61, 150, 171, 240, 300, 345, 361))
+    ]
+    res, rows = run(tmp_path, pair("a", 11, 121) + pair("b", 201, 331) + lone)
+    assert res.returncode == 0, res.stderr
+    assert_rows(rows, [fragment(11, 121), fragment(201, 331)])
 
 
 def test_bam_without_reads_fails(tmp_path):
