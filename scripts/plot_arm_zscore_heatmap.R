@@ -118,7 +118,8 @@ arm_order <- armz_long %>%
 armz_long$arm <- factor(armz_long$arm, levels = arm_order)
 armz_long$library <- factor(armz_long$library, levels = lib_order)
 
-z_limit <- max(abs(armz_long$z), na.rm = TRUE)
+# With one healthy library every z-score is NA, and max() of no values is -Inf.
+z_limit <- if (all(is.na(armz_long$z))) 1 else max(abs(armz_long$z), na.rm = TRUE)
 
 p <- build_heatmap(armz_long, z_limit)
 ggsave(output_pdf, p, width = 12, height = 4)

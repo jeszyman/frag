@@ -23,10 +23,13 @@ source(file.path(script_dir, "frag_checks.R"))
 # SECTION: ARGUMENT PARSING
 # =============================================================================
 
-# Positional args (repo convention): Snakemake passes input then output.
+# Positional args: the output, then one GC distribution CSV per healthy library.
 args <- commandArgs(trailingOnly = TRUE)
-healthy_libs_str <- args[1]
-healthy_med_file <- args[2]
+if (length(args) < 2) {
+  stop("Usage: make_healthy_gc_summary.R <healthy_med.rds> <gc_distro.csv>...")
+}
+healthy_med_file     <- args[1]
+healthy_libs_distros <- args[-1]
 
 # =============================================================================
 # SECTION: WORK FUNCTIONS
@@ -53,8 +56,6 @@ summarize_healthy_gc <- function(healthy_all) {
 # =============================================================================
 # SECTION: BODY
 # =============================================================================
-
-healthy_libs_distros <- unlist(strsplit(healthy_libs_str, " "))
 
 healthy_list <- lapply(healthy_libs_distros, read_in_gc)
 healthy_all  <- do.call(rbind, healthy_list)

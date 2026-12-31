@@ -124,6 +124,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] Six corrections that change no output. The healthy GC summary and the length matrix scripts take each input file as its own argument, where the rule joined the paths into one argument that broke on a path with a space. The length histogram script stops on a range whose start is above its end. The arm z-score rule removes its temporary file when the shell exits. The arm z-score heatmap uses the scale -1 to 1 when no z-score is present, where it took -Inf as its limit. The wrappers read the required key =healthy_libraries= without a default, and their symlink rule writes a log. Verified: 79 unit tests pass; fixture run completes; pins ok.
   - [2026-12-31 Thu] The conda environment lists what the repository uses and a lock file fixes its builds. FastQC, which no rule ran, is removed. =wget= and =file=, which the test-data script and the index rule call, are added. Python, R, numpy, and dplyr are pinned at the versions the environment already resolved to, so no package of the earlier environment changes version. The lock file lists the 345 package builds on 64-bit Linux. Verified: 73 unit tests pass and the fixture run from empty outputs completes with pins ok in an environment built from the lock file.
   - [2026-12-31 Thu] The aligned BAM carries one read group per library (ID, SM, and LB are the library ID), where it carried none. The reads marked duplicate and the fragment tables are unchanged. The index rule reserves 1 thread where it reserved 50, since =bwa index= and =samtools faidx= each run on one thread and the 50 kept the other jobs of a run waiting until the index was built. Log and benchmark files are named for their rule, with the suffix =.tsv= for a benchmark, which renames the two files of the index rule and three =.benchmark.txt= files. Verified: 70 unit tests pass; fixture run completes; pins ok; the three fixture libraries hold 2,578, 3,161, and 2,335 reads marked duplicate before and after.
   - [2026-12-31 Thu] The fixture run processes three libraries: lib001 and lib002 as the healthy reference and lib003, a cancer library. With two libraries that were both the reference, the arm z-scores were +0.7071 and -0.7071 whatever the data, and the GC step never ran on a library outside the reference. The outputs of lib001 and lib002 are unchanged, lib003 adds 9 pinned files (37 in all), and the tables that hold one row or column per library are pinned again with three. Verified: 64 unit tests pass; fixture run completes (44 steps); pins ok.
@@ -1818,7 +1819,7 @@ rule frag_healthy_gc:
         echo "[healthy_gc] $(date) ref={wildcards.ref_name}"
 
         Rscript {input.script} \
-          "{input.csvs}" "{output.rds}"
+          "{output.rds}" {input.csvs:q}
         """
 #+end_src
 
@@ -1848,10 +1849,13 @@ source(file.path(script_dir, "frag_checks.R"))
 # SECTION: ARGUMENT PARSING
 # =============================================================================
 
-# Positional args (repo convention): Snakemake passes input then output.
+# Positional args: the output, then one GC distribution CSV per healthy library.
 args <- commandArgs(trailingOnly = TRUE)
-healthy_libs_str <- args[1]
-healthy_med_file <- args[2]
+if (length(args) < 2) {
+  stop("Usage: make_healthy_gc_summary.R <healthy_med.rds> <gc_distro.csv>...")
+}
+healthy_med_file     <- args[1]
+healthy_libs_distros <- args[-1]
 
 # =============================================================================
 # SECTION: WORK FUNCTIONS
@@ -1878,8 +1882,6 @@ summarize_healthy_gc <- function(healthy_all) {
 # =============================================================================
 # SECTION: BODY
 # =============================================================================
-
-healthy_libs_distros <- unlist(strsplit(healthy_libs_str, " "))
 
 healthy_list <- lapply(healthy_libs_distros, read_in_gc)
 healthy_all  <- do.call(rbind, healthy_list)
@@ -2611,6 +2613,12 @@ frag_bed <- args[1]
 out_tsv  <- args[2]
 start_bp <- as.integer(args[3])
 end_bp   <- as.integer(args[4])
+if (is.na(start_bp) || is.na(end_bp) || start_bp < 1 || start_bp > end_bp) {
+  stop(sprintf(
+    "length range must be whole numbers with 1 <= start <= end; got start %s and end %s",
+    args[3], args[4]
+  ))
+}
 
 # =============================================================================
 # SECTION: WORK FUNCTIONS
@@ -2678,7 +2686,7 @@ rule frag_length_freq_matrix:
 
         mkdir -p "$(dirname {output.counts})"
         Rscript {input.script} \
-          "{input.hists}" "{output.counts}" "{output.freqs}"
+          "{output.counts}" "{output.freqs}" {input.hists:q}
         """
 #+end_src
 
@@ -2709,11 +2717,14 @@ source(file.path(script_dir, "frag_checks.R"))
 # SECTION: ARGUMENT PARSING
 # =============================================================================
 
-# Positional args (repo convention): Snakemake passes inputs then outputs.
+# Positional args: the two outputs, then one length histogram per library.
 args <- commandArgs(trailingOnly = TRUE)
-hist_files <- args[1]
-out_counts <- args[2]
-out_freqs  <- args[3]
+if (length(args) < 3) {
+  stop("Usage: frag_length_freq_matrix.R <counts.csv> <freqs.csv> <length_hist.tsv>...")
+}
+out_counts <- args[1]
+out_freqs  <- args[2]
+files      <- args[-(1:2)]
 
 # =============================================================================
 # SECTION: WORK FUNCTIONS
@@ -2744,8 +2755,6 @@ build_count_mat <- function(all_hists) {
 # =============================================================================
 # SECTION: BODY
 # =============================================================================
-
-files <- str_split(hist_files, " ")[[1]]
 
 all_hists <- read_all_hists(files)
 check_nonempty(all_hists, "all_hists")
@@ -2794,12 +2803,11 @@ rule frag_arm_zscores:
         mkdir -p "$(dirname {output.csv})"
 
         healthy_file=$(mktemp)
+        trap 'rm -f "$healthy_file"' EXIT
         for lib in {params.healthy_libs}; do echo "$lib" >> "$healthy_file"; done
 
         Rscript {input.script} \
           "{input.counts}" "{input.cytoband}" "$healthy_file" "{output.csv}"
-
-        rm -f "$healthy_file"
         """
 #+end_src
 
@@ -3535,7 +3543,8 @@ arm_order <- armz_long %>%
 armz_long$arm <- factor(armz_long$arm, levels = arm_order)
 armz_long$library <- factor(armz_long$library, levels = lib_order)
 
-z_limit <- max(abs(armz_long$z), na.rm = TRUE)
+# With one healthy library every z-score is NA, and max() of no values is -Inf.
+z_limit <- if (all(is.na(armz_long$z))) 1 else max(abs(armz_long$z), na.rm = TRUE)
 
 p <- build_heatmap(armz_long, z_limit)
 ggsave(output_pdf, p, width = 12, height = 4)
@@ -4257,7 +4266,7 @@ CONDA_FRAG = config["conda"]["frag"]
 
 frag_ref_names = list(config["frag_ref_assemblies"])
 
-FRAG_HEALTHY_LIBRARIES = config.get("healthy_libraries", [])
+FRAG_HEALTHY_LIBRARIES = config["healthy_libraries"]
 
 NMF_N_COMPONENTS = config.get("nmf", {}).get("n_components", 2)
 
@@ -4489,12 +4498,17 @@ rule symlink_input_fastqs:
     output:
         r1 = f"{D_FRAG}/fastqs/{{library_id}}.raw_R1.fastq.gz",
         r2 = f"{D_FRAG}/fastqs/{{library_id}}.raw_R2.fastq.gz",
+    log:
+        cmd = f"{D_LOGS}/{{library_id}}_symlink_input_fastqs.log",
     resources:
         concurrency = 1,
     params:
         out_dir = f"{D_FRAG}/fastqs",
     shell:
         """
+        exec &>> "{log.cmd}"
+        echo "[symlink_input_fastqs] $(date) lib={wildcards.library_id}"
+
         mkdir -p "{params.out_dir}"
         ln -sfr "{input.r1}" "{output.r1}"
         ln -sfr "{input.r2}" "{output.r2}"
@@ -5022,6 +5036,38 @@ def test_the_index_rule_reserves_one_thread():
     # keeps the other jobs of a run waiting until the index is built.
     (index,) = [r for r in RULES if rule_name(r) == "frag_bwa_index"]
     assert re.search(r"(?m)^    threads:\n        1$", index)
+
+
+def test_a_rule_that_makes_a_temp_file_removes_it_on_exit():
+    bad = [
+        rule_name(rule)
+        for rule in RULES
+        if "$(mktemp" in rule and not re.search(r"trap 'rm -r?f [^']+' EXIT", rule)
+    ]
+    assert bad == []
+
+
+def test_a_list_of_inputs_is_passed_one_argument_per_file():
+    # "{input.x}" in quotes joins the files of a list with spaces into one
+    # argument, which breaks on a path with a space.
+    bad = []
+    for rule in RULES:
+        listed = re.findall(r"(?m)^        (\w+) = (?:lambda wc: )?expand\(", input_block(rule))
+        for name in listed:
+            if re.search(r'"\{input\.%s\}"' % name, rule):
+                bad.append(f"{rule_name(rule)}:{name}")
+    assert bad == []
+
+
+def test_wrappers_read_a_required_config_key_without_a_default():
+    schema = (REPO / "config" / "config.schema.yaml").read_text()
+    required = re.search(r"(?m)^required: \[([^\]]+)\]$", schema).group(1).split(", ")
+    assert "healthy_libraries" in required
+    bad = []
+    for wrapper in ("test.smk", "cfdna-test.smk"):
+        text = (REPO / "workflows" / wrapper).read_text()
+        bad += [f"{wrapper}:{key}" for key in required if f'config.get("{key}"' in text]
+    assert bad == []
 
 
 def test_scripts_read_no_file_under_the_home_directory():
@@ -5730,12 +5776,14 @@ def test_histogram_counts_each_length_in_range_and_fills_zeros(tmp_path):
 
 
 def test_matrices_hold_one_row_per_library_and_frequencies_sum_to_one(tmp_path):
-    a = tmp_path / "libA.chrT.length_hist.tsv"
-    b = tmp_path / "libB.chrT.length_hist.tsv"
+    # The folder name holds a space: each input is its own argument.
+    (tmp_path / "length hists").mkdir()
+    a = tmp_path / "length hists" / "libA.chrT.length_hist.tsv"
+    b = tmp_path / "length hists" / "libB.chrT.length_hist.tsv"
     a.write_text("length\tcount\n30\t2\n31\t0\n32\t2\n")
     b.write_text("length\tcount\n30\t1\n31\t1\n32\t2\n")
     counts_csv, freqs_csv = tmp_path / "counts.csv", tmp_path / "freqs.csv"
-    rscript("frag_length_freq_matrix.R", f"{a} {b}", counts_csv, freqs_csv)
+    rscript("frag_length_freq_matrix.R", counts_csv, freqs_csv, a, b)
     counts = pd.read_csv(counts_csv, index_col=0)
     freqs = pd.read_csv(freqs_csv, index_col=0)
     for df in (counts, freqs):
@@ -5745,6 +5793,66 @@ def test_matrices_hold_one_row_per_library_and_frequencies_sum_to_one(tmp_path):
     assert counts.loc["libB"].tolist() == [1, 1, 2]
     assert freqs.loc["libA"].tolist() == [0.5, 0.0, 0.5]
     assert freqs.loc["libB"].tolist() == [0.25, 0.25, 0.5]
+
+
+def test_a_range_whose_start_is_above_its_end_fails(tmp_path):
+    bed = tmp_path / "libA.chrT.frag.bed"
+    bed.write_text("chrT\t0\t30\t0.41\t30\n")
+    out = tmp_path / "libA.chrT.length_hist.tsv"
+    res = subprocess.run(
+        ["Rscript", str(SCRIPTS / "frag_length_hist.R"), str(bed), str(out), "35", "30"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "1 <= start <= end" in res.stderr
+    assert not out.exists()
+#+end_src
+
+Our frag test of the arm z-score heatmap gives [[file:scripts/plot_arm_zscore_heatmap.R][=scripts/plot_arm_zscore_heatmap.R=]] a z-score table that holds only missing values, as a run with one healthy library writes, and asserts that the script draws the PDF without a warning.
+
+#+begin_src python :tangle ./tests/unit/test_plots.py :mkdirp yes
+"""Tests for scripts/plot_arm_zscore_heatmap.R."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("Rscript"), reason="Rscript must be on PATH"
+)
+
+
+def heatmap(tmp_path, table):
+    csv, pdf = tmp_path / "arm_zscores.csv", tmp_path / "heatmap.pdf"
+    csv.write_text(table)
+    res = subprocess.run(
+        ["Rscript", str(SCRIPTS / "plot_arm_zscore_heatmap.R"), str(csv), str(pdf)],
+        capture_output=True,
+        text=True,
+    )
+    return res, pdf
+
+
+def test_heatmap_is_drawn_from_z_scores(tmp_path):
+    res, pdf = heatmap(
+        tmp_path,
+        '"","chr1_p","chr1_q","chr2_p"\n"libA",0.5,-1.5,2\n"libB",-0.5,1.5,-2\n',
+    )
+    assert res.returncode == 0, res.stderr
+    assert pdf.read_bytes().startswith(b"%PDF")
+    assert "Warning" not in res.stderr
+
+
+def test_heatmap_is_drawn_when_every_z_score_is_missing(tmp_path):
+    res, pdf = heatmap(tmp_path, '"","chr1_p","chr1_q","chr2_p"\n"kh_01",NA,NA,NA\n')
+    assert res.returncode == 0, res.stderr
+    assert pdf.read_bytes().startswith(b"%PDF")
+    assert "Warning" not in res.stderr
 #+end_src
 
 The ratio tests give [[file:scripts/make_ratios.R][=scripts/make_ratios.R=]] short and long counts of two libraries in two bins and assert the short/long ratio and its value centered within the library. They give [[file:scripts/ratio_row_normalize.R][=scripts/ratio_row_normalize.R=]] ratios of 1, 2, 3 and 2, 4, 6 in three bins, which both become -1, 0, 1, with a chrX bin and a bin that one library lacks, which are dropped.
@@ -5913,11 +6021,13 @@ def test_gc_distribution_is_the_fraction_of_fragments_per_two_decimal_stratum(tm
 
 
 def test_healthy_summary_is_the_median_fraction_per_stratum(tmp_path):
-    a, b = tmp_path / "libA.csv", tmp_path / "libB.csv"
+    # The folder name holds a space: each input is its own argument.
+    (tmp_path / "gc distros").mkdir()
+    a, b = tmp_path / "gc distros" / "libA.csv", tmp_path / "gc distros" / "libB.csv"
     a.write_text("library_id,gc_strata,fract_frags\nlibA,0.4,0.5\nlibA,0.41,0.25\nlibA,0.5,0.25\n")
     b.write_text("library_id,gc_strata,fract_frags\nlibB,0.4,0.3\nlibB,0.41,0.6\nlibB,0.5,0.1\n")
     rds, csv = tmp_path / "healthy_med.rds", tmp_path / "healthy_med.csv"
-    rscript("make_healthy_gc_summary.R", f"{a} {b}", rds)
+    rscript("make_healthy_gc_summary.R", rds, a, b)
     subprocess.run(
         ["Rscript", "-e", f'write.csv(readRDS("{rds}"), "{csv}", row.names = FALSE)'],
         check=True,
@@ -6312,7 +6422,7 @@ CONDA_FRAG = config["conda"]["frag"]
 
 frag_ref_names = list(config["frag_ref_assemblies"])
 
-FRAG_HEALTHY_LIBRARIES = config.get("healthy_libraries", [])
+FRAG_HEALTHY_LIBRARIES = config["healthy_libraries"]
 
 NMF_N_COMPONENTS = config.get("nmf", {}).get("n_components", 2)
 
@@ -6544,12 +6654,17 @@ rule symlink_input_fastqs:
     output:
         r1 = f"{D_FRAG}/fastqs/{{library_id}}.raw_R1.fastq.gz",
         r2 = f"{D_FRAG}/fastqs/{{library_id}}.raw_R2.fastq.gz",
+    log:
+        cmd = f"{D_LOGS}/{{library_id}}_symlink_input_fastqs.log",
     resources:
         concurrency = 1,
     params:
         out_dir = f"{D_FRAG}/fastqs",
     shell:
         """
+        exec &>> "{log.cmd}"
+        echo "[symlink_input_fastqs] $(date) lib={wildcards.library_id}"
+
         mkdir -p "{params.out_dir}"
         ln -sfr "{input.r1}" "{output.r1}"
         ln -sfr "{input.r2}" "{output.r2}"

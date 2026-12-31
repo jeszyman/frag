@@ -64,7 +64,7 @@ CONDA_FRAG = config["conda"]["frag"]
 
 frag_ref_names = list(config["frag_ref_assemblies"])
 
-FRAG_HEALTHY_LIBRARIES = config.get("healthy_libraries", [])
+FRAG_HEALTHY_LIBRARIES = config["healthy_libraries"]
 
 NMF_N_COMPONENTS = config.get("nmf", {}).get("n_components", 2)
 
@@ -296,12 +296,17 @@ rule symlink_input_fastqs:
     output:
         r1 = f"{D_FRAG}/fastqs/{{library_id}}.raw_R1.fastq.gz",
         r2 = f"{D_FRAG}/fastqs/{{library_id}}.raw_R2.fastq.gz",
+    log:
+        cmd = f"{D_LOGS}/{{library_id}}_symlink_input_fastqs.log",
     resources:
         concurrency = 1,
     params:
         out_dir = f"{D_FRAG}/fastqs",
     shell:
         """
+        exec &>> "{log.cmd}"
+        echo "[symlink_input_fastqs] $(date) lib={wildcards.library_id}"
+
         mkdir -p "{params.out_dir}"
         ln -sfr "{input.r1}" "{output.r1}"
         ln -sfr "{input.r2}" "{output.r2}"

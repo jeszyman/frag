@@ -112,6 +112,40 @@ def test_the_index_rule_reserves_one_thread():
     assert re.search(r"(?m)^    threads:\n        1$", index)
 
 
+def test_a_rule_that_makes_a_temp_file_removes_it_on_exit():
+    bad = [
+        rule_name(rule)
+        for rule in RULES
+        if "$(mktemp" in rule and not re.search(r"trap 'rm -r?f [^']+' EXIT", rule)
+    ]
+    assert bad == []
+
+
+def test_a_list_of_inputs_is_passed_one_argument_per_file():
+    # "{input.x}" in quotes joins the files of a list with spaces into one
+    # argument, which breaks on a path with a space.
+    bad = []
+    for rule in RULES:
+        listed = re.findall(
+            r"(?m)^        (\w+) = (?:lambda wc: )?expand\(", input_block(rule)
+        )
+        for name in listed:
+            if re.search(r'"\{input\.%s\}"' % name, rule):
+                bad.append(f"{rule_name(rule)}:{name}")
+    assert bad == []
+
+
+def test_wrappers_read_a_required_config_key_without_a_default():
+    schema = (REPO / "config" / "config.schema.yaml").read_text()
+    required = re.search(r"(?m)^required: \[([^\]]+)\]$", schema).group(1).split(", ")
+    assert "healthy_libraries" in required
+    bad = []
+    for wrapper in ("test.smk", "cfdna-test.smk"):
+        text = (REPO / "workflows" / wrapper).read_text()
+        bad += [f"{wrapper}:{key}" for key in required if f'config.get("{key}"' in text]
+    assert bad == []
+
+
 def test_scripts_read_no_file_under_the_home_directory():
     # A script that loads a file from the home directory gives different
     # output on a machine that has the file and on one that does not.

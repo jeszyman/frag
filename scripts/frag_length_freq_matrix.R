@@ -24,11 +24,14 @@ source(file.path(script_dir, "frag_checks.R"))
 # SECTION: ARGUMENT PARSING
 # =============================================================================
 
-# Positional args (repo convention): Snakemake passes inputs then outputs.
+# Positional args: the two outputs, then one length histogram per library.
 args <- commandArgs(trailingOnly = TRUE)
-hist_files <- args[1]
-out_counts <- args[2]
-out_freqs  <- args[3]
+if (length(args) < 3) {
+  stop("Usage: frag_length_freq_matrix.R <counts.csv> <freqs.csv> <length_hist.tsv>...")
+}
+out_counts <- args[1]
+out_freqs  <- args[2]
+files      <- args[-(1:2)]
 
 # =============================================================================
 # SECTION: WORK FUNCTIONS
@@ -59,8 +62,6 @@ build_count_mat <- function(all_hists) {
 # =============================================================================
 # SECTION: BODY
 # =============================================================================
-
-files <- str_split(hist_files, " ")[[1]]
 
 all_hists <- read_all_hists(files)
 check_nonempty(all_hists, "all_hists")

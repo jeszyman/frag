@@ -30,6 +30,12 @@ frag_bed <- args[1]
 out_tsv  <- args[2]
 start_bp <- as.integer(args[3])
 end_bp   <- as.integer(args[4])
+if (is.na(start_bp) || is.na(end_bp) || start_bp < 1 || start_bp > end_bp) {
+  stop(sprintf(
+    "length range must be whole numbers with 1 <= start <= end; got start %s and end %s",
+    args[3], args[4]
+  ))
+}
 
 # =============================================================================
 # SECTION: WORK FUNCTIONS

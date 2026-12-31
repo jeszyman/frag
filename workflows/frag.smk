@@ -355,7 +355,7 @@ rule frag_healthy_gc:
         echo "[healthy_gc] $(date) ref={wildcards.ref_name}"
 
         Rscript {input.script} \
-          "{input.csvs}" "{output.rds}"
+          "{output.rds}" {input.csvs:q}
         """
 rule frag_gc_sample:
     message:
@@ -629,7 +629,7 @@ rule frag_length_freq_matrix:
 
         mkdir -p "$(dirname {output.counts})"
         Rscript {input.script} \
-          "{input.hists}" "{output.counts}" "{output.freqs}"
+          "{output.counts}" "{output.freqs}" {input.hists:q}
         """
 rule frag_arm_zscores:
     message:
@@ -661,12 +661,11 @@ rule frag_arm_zscores:
         mkdir -p "$(dirname {output.csv})"
 
         healthy_file=$(mktemp)
+        trap 'rm -f "$healthy_file"' EXIT
         for lib in {params.healthy_libs}; do echo "$lib" >> "$healthy_file"; done
 
         Rscript {input.script} \
           "{input.counts}" "{input.cytoband}" "$healthy_file" "{output.csv}"
-
-        rm -f "$healthy_file"
         """
 rule frag_ratio_row_normalize:
     message:

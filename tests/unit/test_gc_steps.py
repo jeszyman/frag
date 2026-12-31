@@ -22,7 +22,9 @@ def rscript(name, *args):
 def write_frag_bed(path, gcs):
     """One fragment row per GC value: chr, start, end, GC fraction, length."""
     path.write_text(
-        "".join(f"chrT\t{i * 10}\t{i * 10 + 150}\t{gc}\t150\n" for i, gc in enumerate(gcs))
+        "".join(
+            f"chrT\t{i * 10}\t{i * 10 + 150}\t{gc}\t150\n" for i, gc in enumerate(gcs)
+        )
     )
 
 
@@ -40,11 +42,17 @@ def test_gc_distribution_is_the_fraction_of_fragments_per_two_decimal_stratum(tm
 
 
 def test_healthy_summary_is_the_median_fraction_per_stratum(tmp_path):
-    a, b = tmp_path / "libA.csv", tmp_path / "libB.csv"
-    a.write_text("library_id,gc_strata,fract_frags\nlibA,0.4,0.5\nlibA,0.41,0.25\nlibA,0.5,0.25\n")
-    b.write_text("library_id,gc_strata,fract_frags\nlibB,0.4,0.3\nlibB,0.41,0.6\nlibB,0.5,0.1\n")
+    # The folder name holds a space: each input is its own argument.
+    (tmp_path / "gc distros").mkdir()
+    a, b = tmp_path / "gc distros" / "libA.csv", tmp_path / "gc distros" / "libB.csv"
+    a.write_text(
+        "library_id,gc_strata,fract_frags\nlibA,0.4,0.5\nlibA,0.41,0.25\nlibA,0.5,0.25\n"
+    )
+    b.write_text(
+        "library_id,gc_strata,fract_frags\nlibB,0.4,0.3\nlibB,0.41,0.6\nlibB,0.5,0.1\n"
+    )
     rds, csv = tmp_path / "healthy_med.rds", tmp_path / "healthy_med.csv"
-    rscript("make_healthy_gc_summary.R", f"{a} {b}", rds)
+    rscript("make_healthy_gc_summary.R", rds, a, b)
     subprocess.run(
         ["Rscript", "-e", f'write.csv(readRDS("{rds}"), "{csv}", row.names = FALSE)'],
         check=True,
