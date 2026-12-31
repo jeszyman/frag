@@ -124,6 +124,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] The aligned BAM carries one read group per library (ID, SM, and LB are the library ID), where it carried none. The reads marked duplicate and the fragment tables are unchanged. The index rule reserves 1 thread where it reserved 50, since =bwa index= and =samtools faidx= each run on one thread and the 50 kept the other jobs of a run waiting until the index was built. Log and benchmark files are named for their rule, with the suffix =.tsv= for a benchmark, which renames the two files of the index rule and three =.benchmark.txt= files. Verified: 70 unit tests pass; fixture run completes; pins ok; the three fixture libraries hold 2,578, 3,161, and 2,335 reads marked duplicate before and after.
   - [2026-12-31 Thu] The fixture run processes three libraries: lib001 and lib002 as the healthy reference and lib003, a cancer library. With two libraries that were both the reference, the arm z-scores were +0.7071 and -0.7071 whatever the data, and the GC step never ran on a library outside the reference. The outputs of lib001 and lib002 are unchanged, lib003 adds 9 pinned files (37 in all), and the tables that hold one row or column per library are pinned again with three. Verified: 64 unit tests pass; fixture run completes (44 steps); pins ok.
   - [2026-12-31 Thu] The three plot scripts carry their figure sizes and theme and no longer load =~/repos/science/R/figure_schema.R= when that file exists, so a machine with the file and a machine without it draw the same PDFs. The three fixture PDFs are the same, pixel for pixel, as those drawn with the file. Verified: 64 unit tests pass; fixture run completes; pins ok.
   - [2026-12-31 Thu] Each of the 25 rules that run a script lists the script among its inputs, with the shared check helper the script loads, so a changed script reruns its rule and the rules after it. A script named only in =shell:= was not seen by Snakemake, and a run in an existing output folder kept the outputs of the old script. The first run with this version in an existing output folder reruns the rules that run a script (35 of the fixture's 40 steps). The outputs are unchanged. Verified: 63 unit tests pass; fixture run completes; pins ok; on the fixture a touched script reruns no step and a changed fragment BED script reruns 23 steps.
@@ -1118,16 +1119,16 @@ rule frag_bwa_index:
     input:
         lambda wc: FRAG_REF_INPUTS[wc.ref_name]
     log:
-        cmd = f"{D_LOGS}/{{ref_name}}_bwa_index.log",
+        cmd = f"{D_LOGS}/{{ref_name}}_frag_bwa_index.log",
     benchmark:
-        f"{D_BENCHMARK}/{{ref_name}}_bwa_index.tsv"
+        f"{D_BENCHMARK}/{{ref_name}}_frag_bwa_index.tsv"
     params:
         out_dir = lambda wc: f"{D_FRAG}/ref/bwa/{wc.ref_name}",
         fasta_target = lambda wc: f"{D_FRAG}/ref/bwa/{wc.ref_name}/{wc.ref_name}.fa",
     resources:
         concurrency = 100,
     threads:
-        50
+        1
     output:
         fa  = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa",
         fai = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa.fai",
@@ -1173,7 +1174,7 @@ rule frag_align:
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_align.log",
     benchmark:
-        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_align.benchmark.txt"
+        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_align.tsv"
     resources:
         concurrency = 100,
     threads:
@@ -1188,7 +1189,7 @@ rule frag_align:
 
         bash {input.script} \
           "{input.ref}" "{input.r1}" "{input.r2}" \
-          "{output.bam}" {threads}
+          "{output.bam}" {threads} "{wildcards.library_id}"
         """
 #+end_src
 
@@ -1199,19 +1200,27 @@ set -euo pipefail
 # bwa_mem_markdup_stream.sh
 # Align paired FASTQs with BWA MEM, add mate tags (fixmate -m), coordinate
 # sort, mark duplicates (samtools markdup), and index. Duplicates are flagged
-# (0x400), not removed; the filtered BAM drops them.
-# Usage: bwa_mem_markdup_stream.sh <ref.fa> <r1.fq.gz> <r2.fq.gz> <out.bam> <threads>
+# (0x400), not removed; the filtered BAM drops them. Every read carries one
+# read group whose ID, SM, and LB are the library id.
+# Usage: bwa_mem_markdup_stream.sh <ref.fa> <r1.fq.gz> <r2.fq.gz> <out.bam> <threads> <library_id>
+
+if [[ $# -ne 6 ]]; then
+  echo "Usage: bwa_mem_markdup_stream.sh <ref.fa> <r1.fq.gz> <r2.fq.gz> <out.bam> <threads> <library_id>" >&2
+  exit 2
+fi
 
 ref="$1"
 r1="$2"
 r2="$3"
 out_bam="$4"
 threads="$5"
+library_id="$6"
+read_group="@RG\tID:${library_id}\tSM:${library_id}\tLB:${library_id}"
 
 # Sort temp files go next to the output, not to the working directory.
 tmp_prefix="${out_bam%.bam}.tmp.$$"
 
-bwa mem -M -t "$threads" "$ref" "$r1" "$r2" \
+bwa mem -M -t "$threads" -R "$read_group" "$ref" "$r1" "$r2" \
   | samtools fixmate -@ 4 -m -u - - \
   | samtools sort -@ 4 -u -T "${tmp_prefix}.sort" - \
   | samtools markdup -@ 4 -T "${tmp_prefix}.markdup" - "$out_bam"
@@ -1427,7 +1436,7 @@ rule frag_filter_alignments:
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_filter_alignments.log",
     benchmark:
-        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_filter_alignments.benchmark.txt"
+        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_filter_alignments.tsv"
     resources:
         concurrency = 25,
     threads:
@@ -1512,7 +1521,7 @@ rule frag_bam_to_frag_bed:
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_bam_to_frag_bed.log",
     benchmark:
-        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_bam_to_frag_bed.benchmark.txt"
+        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_bam_to_frag_bed.tsv"
     resources:
         concurrency = 10,
     threads:
@@ -4499,7 +4508,7 @@ Known-answer tests for the end-motif scripts, run with =python -m pytest -q test
 #+begin_src python :tangle ./tests/unit/conftest.py :mkdirp yes
 """pytest setup: put scripts/ on sys.path so tests can import frag's Python scripts.
 
-Tests that need samtools, bedtools, Rscript or snakemake skip when those are not on PATH. With
+Tests that need samtools, bedtools, bwa, Rscript or snakemake skip when those are not on PATH. With
 FRAG_REQUIRE_TOOLS=1 (set in CI) a missing tool stops the run instead, so a
 broken environment cannot pass by skipping.
 """
@@ -4513,7 +4522,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-REQUIRED_TOOLS = ("samtools", "bedtools", "Rscript", "snakemake")
+REQUIRED_TOOLS = ("samtools", "bedtools", "bwa", "Rscript", "snakemake")
 
 
 def pytest_configure(config):
@@ -4912,8 +4921,8 @@ NAME = re.compile(
     r"\b(R_[A-Z_]+|D_[A-Z_]+|FRAG_[A-Z_]+|CONDA_[A-Z_]+|NMF_[A-Z_]+|frag_ref_names)\b"
 )
 LINES = SMK.read_text().splitlines()
-HEADER = "\n".join(l for l in LINES if l.startswith("#"))
-BODY = "\n".join(l for l in LINES if not l.lstrip().startswith("#"))
+HEADER = "\n".join(line for line in LINES if line.startswith("#"))
+BODY = "\n".join(line for line in LINES if not line.lstrip().startswith("#"))
 LISTED = set(re.findall(r"^#\s+([A-Za-z_]+)\s{2,}", HEADER, flags=re.M))
 
 
@@ -4984,6 +4993,29 @@ def test_r_scripts_source_helpers_from_their_own_directory():
         if 'source("scripts/' in p.read_text()
     ]
     assert bad == []
+
+
+def test_log_and_benchmark_files_are_named_for_their_rule():
+    bad = []
+    for rule in RULES:
+        name = rule_name(rule)
+        log = re.search(r'(?m)^    log:\n\s+(?:cmd = )?f?"([^"]+)"', rule)
+        benchmark = re.search(r'(?m)^    benchmark:\n\s+f?"([^"]+)"', rule)
+        if not (
+            log
+            and log.group(1).endswith(f"_{name}.log")
+            and benchmark
+            and benchmark.group(1).endswith(f"_{name}.tsv")
+        ):
+            bad.append(name)
+    assert bad == []
+
+
+def test_the_index_rule_reserves_one_thread():
+    # bwa index and samtools faidx each run on one thread. A larger number
+    # keeps the other jobs of a run waiting until the index is built.
+    (index,) = [r for r in RULES if rule_name(r) == "frag_bwa_index"]
+    assert re.search(r"(?m)^    threads:\n        1$", index)
 
 
 def test_scripts_read_no_file_under_the_home_directory():
@@ -5239,6 +5271,116 @@ def test_wrong_header_fails(tmp_path):
     res, _ = run(tmp_path, "chr\tstart\tend\tgc\nchr1\t0\t5000000\t0.41\n")
     assert res.returncode != 0
     assert "expected chr start end arm gc map blacklisted_bases" in res.stderr
+#+end_src
+
+Our frag alignment tests run the alignment script on read pairs cut from a 3 kb synthetic contig. One pair is written twice under two names, so one copy must be marked duplicate, and every read must carry the read group of its library.
+
+#+begin_src python :tangle ./tests/unit/test_align.py :mkdirp yes
+"""Known-answer tests for scripts/bwa_mem_markdup_stream.sh.
+
+Read pairs are cut from a 3 kb synthetic contig at known positions, so each
+pair aligns to one place. One pair is written twice under two names: the two
+copies are duplicates of one molecule, and samtools markdup must flag exactly
+one copy (both of its reads).
+"""
+
+import random
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "bwa_mem_markdup_stream.sh"
+READ_LEN = 50
+_RNG = random.Random(7)
+REF = "".join(_RNG.choice("ACGT") for _ in range(3000))
+COMPLEMENT = str.maketrans("ACGT", "TGCA")
+# (name, 0-based fragment start, fragment length)
+PAIRS = [(f"pair{i:02d}", 100 + 130 * i, 150 + i) for i in range(20)]
+DUPLICATES = [("dup_a", 2750, 170), ("dup_b", 2750, 170)]
+
+pytestmark = pytest.mark.skipif(
+    not (shutil.which("samtools") and shutil.which("bwa")),
+    reason="samtools and bwa must be on PATH",
+)
+
+
+def fastq(name, seq):
+    return f"@{name}\n{seq}\n+\n{'I' * len(seq)}\n"
+
+
+def align(tmp_path, library_id="libA"):
+    fa = tmp_path / "ref.fa"
+    fa.write_text(">chrT\n" + REF + "\n")
+    subprocess.run(["bwa", "index", str(fa)], check=True, capture_output=True)
+    r1, r2 = tmp_path / "r1.fastq", tmp_path / "r2.fastq"
+    with open(r1, "w") as f1, open(r2, "w") as f2:
+        for name, start, length in PAIRS + DUPLICATES:
+            frag = REF[start : start + length]
+            f1.write(fastq(name, frag[:READ_LEN]))
+            f2.write(fastq(name, frag[-READ_LEN:].translate(COMPLEMENT)[::-1]))
+    bam = tmp_path / "out.bam"
+    res = subprocess.run(
+        ["bash", str(SCRIPT), str(fa), str(r1), str(r2), str(bam), "2", library_id],
+        capture_output=True,
+        text=True,
+    )
+    return res, bam
+
+
+def records(bam):
+    out = subprocess.run(
+        ["samtools", "view", str(bam)], check=True, capture_output=True, text=True
+    ).stdout
+    return [line.split("\t") for line in out.splitlines()]
+
+
+def test_every_pair_aligns_where_it_was_cut(tmp_path):
+    res, bam = align(tmp_path)
+    assert res.returncode == 0, res.stderr
+    assert Path(str(bam) + ".bai").is_file()
+    starts = {}
+    for rec in records(bam):
+        starts.setdefault(rec[0], []).append(int(rec[3]) - 1)
+    expected = {
+        name: sorted([start, start + length - READ_LEN])
+        for name, start, length in PAIRS + DUPLICATES
+    }
+    assert {name: sorted(pos) for name, pos in starts.items()} == expected
+
+
+def test_one_copy_of_a_duplicated_pair_is_marked(tmp_path):
+    res, bam = align(tmp_path)
+    assert res.returncode == 0, res.stderr
+    marked = [rec[0] for rec in records(bam) if int(rec[1]) & 1024]
+    assert len(marked) == 2
+    assert len(set(marked)) == 1
+    assert marked[0] in ("dup_a", "dup_b")
+
+
+def test_every_read_carries_the_read_group_of_its_library(tmp_path):
+    res, bam = align(tmp_path, library_id="libA")
+    assert res.returncode == 0, res.stderr
+    header = subprocess.run(
+        ["samtools", "view", "-H", str(bam)], check=True, capture_output=True, text=True
+    ).stdout
+    read_groups = [line for line in header.splitlines() if line.startswith("@RG")]
+    assert read_groups == ["@RG\tID:libA\tSM:libA\tLB:libA"]
+    recs = records(bam)
+    assert len(recs) == 2 * (len(PAIRS) + len(DUPLICATES))
+    assert all("RG:Z:libA" in rec[11:] for rec in recs)
+
+
+def test_a_call_without_the_library_id_fails(tmp_path):
+    res = subprocess.run(
+        ["bash", str(SCRIPT), "ref.fa", "r1.fq", "r2.fq", str(tmp_path / "o.bam"), "2"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 2
+    assert "Usage" in res.stderr
 #+end_src
 
 Our frag fragment-BED tests run the BAM-to-fragment-BED script on a coordinate-sorted BAM built from hand-written read pairs on a 400 bp synthetic contig, and count the expected GC fraction of each fragment from the contig slice. Two pairs whose mates are adjacent in the BAM give two rows. A pair with another read between its mates gives one row. A read whose mate is absent from the BAM gives no row.

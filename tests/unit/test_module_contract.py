@@ -11,8 +11,8 @@ NAME = re.compile(
     r"\b(R_[A-Z_]+|D_[A-Z_]+|FRAG_[A-Z_]+|CONDA_[A-Z_]+|NMF_[A-Z_]+|frag_ref_names)\b"
 )
 LINES = SMK.read_text().splitlines()
-HEADER = "\n".join(l for l in LINES if l.startswith("#"))
-BODY = "\n".join(l for l in LINES if not l.lstrip().startswith("#"))
+HEADER = "\n".join(line for line in LINES if line.startswith("#"))
+BODY = "\n".join(line for line in LINES if not line.lstrip().startswith("#"))
 LISTED = set(re.findall(r"^#\s+([A-Za-z_]+)\s{2,}", HEADER, flags=re.M))
 
 
@@ -87,6 +87,29 @@ def test_r_scripts_source_helpers_from_their_own_directory():
         if 'source("scripts/' in p.read_text()
     ]
     assert bad == []
+
+
+def test_log_and_benchmark_files_are_named_for_their_rule():
+    bad = []
+    for rule in RULES:
+        name = rule_name(rule)
+        log = re.search(r'(?m)^    log:\n\s+(?:cmd = )?f?"([^"]+)"', rule)
+        benchmark = re.search(r'(?m)^    benchmark:\n\s+f?"([^"]+)"', rule)
+        if not (
+            log
+            and log.group(1).endswith(f"_{name}.log")
+            and benchmark
+            and benchmark.group(1).endswith(f"_{name}.tsv")
+        ):
+            bad.append(name)
+    assert bad == []
+
+
+def test_the_index_rule_reserves_one_thread():
+    # bwa index and samtools faidx each run on one thread. A larger number
+    # keeps the other jobs of a run waiting until the index is built.
+    (index,) = [r for r in RULES if rule_name(r) == "frag_bwa_index"]
+    assert re.search(r"(?m)^    threads:\n        1$", index)
 
 
 def test_scripts_read_no_file_under_the_home_directory():

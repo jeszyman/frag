@@ -90,16 +90,16 @@ rule frag_bwa_index:
     input:
         lambda wc: FRAG_REF_INPUTS[wc.ref_name]
     log:
-        cmd = f"{D_LOGS}/{{ref_name}}_bwa_index.log",
+        cmd = f"{D_LOGS}/{{ref_name}}_frag_bwa_index.log",
     benchmark:
-        f"{D_BENCHMARK}/{{ref_name}}_bwa_index.tsv"
+        f"{D_BENCHMARK}/{{ref_name}}_frag_bwa_index.tsv"
     params:
         out_dir = lambda wc: f"{D_FRAG}/ref/bwa/{wc.ref_name}",
         fasta_target = lambda wc: f"{D_FRAG}/ref/bwa/{wc.ref_name}/{wc.ref_name}.fa",
     resources:
         concurrency = 100,
     threads:
-        50
+        1
     output:
         fa  = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa",
         fai = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa.fai",
@@ -139,7 +139,7 @@ rule frag_align:
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_align.log",
     benchmark:
-        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_align.benchmark.txt"
+        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_align.tsv"
     resources:
         concurrency = 100,
     threads:
@@ -154,7 +154,7 @@ rule frag_align:
 
         bash {input.script} \
           "{input.ref}" "{input.r1}" "{input.r2}" \
-          "{output.bam}" {threads}
+          "{output.bam}" {threads} "{wildcards.library_id}"
         """
 rule frag_check_ids:
     message:
@@ -229,7 +229,7 @@ rule frag_filter_alignments:
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_filter_alignments.log",
     benchmark:
-        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_filter_alignments.benchmark.txt"
+        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_filter_alignments.tsv"
     resources:
         concurrency = 25,
     threads:
@@ -256,7 +256,7 @@ rule frag_bam_to_frag_bed:
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_bam_to_frag_bed.log",
     benchmark:
-        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_bam_to_frag_bed.benchmark.txt"
+        f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_frag_bam_to_frag_bed.tsv"
     resources:
         concurrency = 10,
     threads:
