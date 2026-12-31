@@ -93,7 +93,7 @@ A run takes one YAML config passed with =--configfile=. [[file:config/common.yam
 
 Reads are kept on chr1 to chr22 outside blacklisted bases, with MAPQ ≥ 30, and without duplicates (marked at alignment), secondary or supplementary alignments. End motifs are the 4 reference bases at the 5′ end of every paired, primary, mapped, non-duplicate read with MAPQ ≥ 30, strand-aware (see [[file:frag.org::*End motifs][End motifs]] in [[file:frag.org][=frag.org=]]). [[file:config/config.schema.yaml][=end_motif.max_ends=]] caps the ends counted per library by read-name-hash subsampling, which keeps mates together and samples the whole genome; =null= (the default) counts every end. [[file:config/config.schema.yaml][=end_motif.seed=]] sets the subsample seed.
 
-The conda environment is [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] (every package pinned, Snakemake included). Run Snakemake from inside it, or from any Snakemake with =--use-conda=.
+The conda environment is [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] (every package pinned, Snakemake included). Run Snakemake from inside it, or from any Snakemake with =--use-conda=. The lock file [[file:envs/frag-conda-env.linux-64.lock][=envs/frag-conda-env.linux-64.lock=]] lists the build of each package that the environment resolves to on 64-bit Linux, and =conda create -p <prefix> --file envs/frag-conda-env.linux-64.lock= installs the listed builds. After a change to the environment file, =conda list -p <prefix> --explicit --md5= on an environment built from it writes the new lock file.
 
 *** Testing
 - Fixture run: [[file:tests/full/inputs][=tests/full/inputs/=]] holds a chr22 reference subset and 60,000 read pairs from each of four cfDNA WGS libraries of BioProject [[https://www.ncbi.nlm.nih.gov/bioproject/PRJNA326698][PRJNA326698]], rebuilt by =tools/get_test_data.sh=. From the repository root, =snakemake --cores 4= runs it inside an environment built from [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] (or add =--use-conda=; the root [[file:Snakefile][=Snakefile=]] includes [[file:workflows/test.smk][=workflows/test.smk=]]); add =--dry-run= to plan only.
@@ -124,6 +124,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] The conda environment lists what the repository uses and a lock file fixes its builds. FastQC, which no rule ran, is removed. =wget= and =file=, which the test-data script and the index rule call, are added. Python, R, numpy, and dplyr are pinned at the versions the environment already resolved to, so no package of the earlier environment changes version. The lock file lists the 345 package builds on 64-bit Linux. Verified: 73 unit tests pass and the fixture run from empty outputs completes with pins ok in an environment built from the lock file.
   - [2026-12-31 Thu] The aligned BAM carries one read group per library (ID, SM, and LB are the library ID), where it carried none. The reads marked duplicate and the fragment tables are unchanged. The index rule reserves 1 thread where it reserved 50, since =bwa index= and =samtools faidx= each run on one thread and the 50 kept the other jobs of a run waiting until the index was built. Log and benchmark files are named for their rule, with the suffix =.tsv= for a benchmark, which renames the two files of the index rule and three =.benchmark.txt= files. Verified: 70 unit tests pass; fixture run completes; pins ok; the three fixture libraries hold 2,578, 3,161, and 2,335 reads marked duplicate before and after.
   - [2026-12-31 Thu] The fixture run processes three libraries: lib001 and lib002 as the healthy reference and lib003, a cancer library. With two libraries that were both the reference, the arm z-scores were +0.7071 and -0.7071 whatever the data, and the GC step never ran on a library outside the reference. The outputs of lib001 and lib002 are unchanged, lib003 adds 9 pinned files (37 in all), and the tables that hold one row or column per library are pinned again with three. Verified: 64 unit tests pass; fixture run completes (44 steps); pins ok.
   - [2026-12-31 Thu] The three plot scripts carry their figure sizes and theme and no longer load =~/repos/science/R/figure_schema.R= when that file exists, so a machine with the file and a machine without it draw the same PDFs. The three fixture PDFs are the same, pixel for pixel, as those drawn with the file. Verified: 64 unit tests pass; fixture run completes; pins ok.
@@ -792,18 +793,23 @@ dependencies:
   - bedtools=2.31.1
   - bwa=0.7.19
   - fastp=1.3.7
-  - fastqc=0.12.1
+  - file=5.48
   - jsonschema=4.26.0
+  - numpy=2.5.5
   - pandas=2.3.3
   - pybigwig=0.3.26
   - pytest=9.0.2
+  - python=3.13.18
+  - r-base=4.6.2
   - r-data.table=1.18.6.1
+  - r-dplyr=1.2.1
   - r-tidyverse=2.0.0
   - samtools=1.24
   - scikit-learn=1.9.1
   - scipy=1.18.1
   - snakemake=9.21.0
   - sra-tools=3.4.1
+  - wget=1.25.0
 #+end_src
 
 ** Pipeline configuration
@@ -5028,6 +5034,82 @@ def test_scripts_read_no_file_under_the_home_directory():
         if p.is_file() and home.search(p.read_text())
     ]
     assert bad == []
+#+end_src
+
+Our frag environment tests read [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] and assert that each package it lists is pinned to a version and is used by a workflow, script, tool, or test, and that the lock file [[file:envs/frag-conda-env.linux-64.lock][=envs/frag-conda-env.linux-64.lock=]] holds each pinned package at that version.
+
+#+begin_src python :tangle ./tests/unit/test_env_pins.py :mkdirp yes
+"""Checks on envs/frag-conda-env.yaml and its lock file.
+
+USES maps each package of the environment to a pattern that one of the
+repository's workflows, scripts, tools or tests matches when it uses the
+package. A package added to the environment needs a line here, and a package
+nothing uses fails the test.
+"""
+
+import re
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+ENV = REPO / "envs" / "frag-conda-env.yaml"
+LOCK = REPO / "envs" / "frag-conda-env.linux-64.lock"
+USES = {
+    "bedtools": r"\bbedtools \w",
+    "bwa": r"\bbwa (mem|index)\b",
+    "fastp": r"\bfastp ",
+    "file": r"\bfile -b ",
+    "jsonschema": r"\bjsonschema\b",
+    "numpy": r"import numpy",
+    "pandas": r"import pandas",
+    "pybigwig": r"import pyBigWig",
+    "pytest": r"import pytest",
+    "python": r"\bpython3? ",
+    "r-base": r"\bRscript ",
+    "r-data.table": r"data\.table",
+    "r-dplyr": r"tidyverse|dplyr",
+    "r-tidyverse": r"tidyverse",
+    "samtools": r"\bsamtools \w",
+    "scikit-learn": r"from sklearn",
+    "scipy": r"from scipy",
+    "snakemake": r"\bsnakemake\b",
+    "sra-tools": r"\bfastq-dump ",
+    "wget": r"\bwget ",
+}
+
+
+def dependencies():
+    """The environment's dependency lines as written, e.g. 'samtools=1.24'."""
+    return re.findall(r"(?m)^  - (\S+)$", ENV.read_text().split("dependencies:")[1])
+
+
+def sources():
+    files = [REPO / "Snakefile"]
+    for folder in ("workflows", "scripts", "tools", "tests/unit"):
+        files += [p for p in (REPO / folder).rglob("*") if p.is_file() and p.suffix != ".pyc"]
+    return "\n".join(p.read_text() for p in files if p.name != "test_env_pins.py")
+
+
+def test_every_package_is_pinned_to_a_version():
+    assert [d for d in dependencies() if not re.fullmatch(r"[a-z0-9.\-]+=[0-9][\w.]*", d)] == []
+
+
+def test_every_package_is_used():
+    names = [d.split("=")[0] for d in dependencies()]
+    assert sorted(names) == sorted(USES)
+    text = sources()
+    assert [name for name in names if not re.search(USES[name], text)] == []
+
+
+def test_lock_file_holds_each_pinned_package_at_its_version():
+    urls = [line for line in LOCK.read_text().splitlines() if line.startswith("https://")]
+    locked = {}
+    for url in urls:
+        name, version, _build = url.rsplit("/", 1)[1].rsplit("-", 2)
+        locked.setdefault(name, set()).add(version)
+    pinned = dict(d.split("=") for d in dependencies())
+    assert {name: locked.get(name) for name in pinned} == {
+        name: {version} for name, version in pinned.items()
+    }
 #+end_src
 
 The sample sheet tests dry-run the fixture wrapper on a sample sheet that lacks a column and on a sample sheet that lists a library on two rows, and assert that each run stops with a message naming the column or the library. They also dry-run a wrapper written in the test from the preamble list of [[file:workflows/frag.smk][=workflows/frag.smk=]], which includes the module from another directory. The run with a library ID that has a dot stops with a message naming the ID, and the run with IDs that have no dot passes.
