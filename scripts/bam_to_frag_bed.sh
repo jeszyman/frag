@@ -2,7 +2,10 @@
 set -euo pipefail
 
 # bam_to_frag_bed.sh
-# Convert a name-sorted/fixmated BAM to a fragment-level BED with GC and length.
+# Convert a BAM of fixmated read pairs to a fragment-level BED with GC and length.
+# bedtools bamtobed -bedpe pairs two records only when they are adjacent in the
+# BAM. The pipeline passes the coordinate-sorted filtered BAM, so a pair with
+# another read between its mates gives no row.
 # Output columns: chr, start, end, gc_fraction, fragment_length
 # Usage: bam_to_frag_bed.sh <in.bam> <ref.fa> <out.bed>
 

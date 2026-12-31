@@ -13,7 +13,7 @@
 #   CONDA_FRAG               path of the frag conda env yaml
 #   FRAG_LIBRARY_IDS         library ids to process
 #   FRAG_HEALTHY_LIBRARIES   library ids used as the healthy reference
-#   FRAG_REF_INPUTS          dict ref_name -> path of the reference FASTA (.fa.gz)
+#   FRAG_REF_INPUTS          dict ref_name -> path of the reference FASTA (.fa or .fa.gz)
 #   FRAG_FASTP_EXTRA         extra fastp arguments (string, may be empty)
 #   FRAG_DELFI_BINS          DELFI 5 Mb bin table (chr start end arm gc map blacklisted_bases)
 #   FRAG_BLKLIST             blacklist BED (.bed or .bed.gz)

@@ -1,4 +1,3 @@
-#+PROPERTY: header-args :padline no
 * Cell-free DNA Fragmentomics Analysis                              :biopipe:
 - [ ] ingest https://github.com.mcas.ms/epifluidlab/FinaleToolkit
 - [ ] could probably go a little heavier on data size to test
@@ -99,7 +98,7 @@ The conda environment is [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.y
 *** Testing
 - Fixture run: [[file:tests/full/inputs][=tests/full/inputs/=]] holds a chr22 reference subset and 60,000 read pairs from each of four PRJNA326698 cfDNA WGS libraries (the wrapper uses lib001 and lib002), rebuilt by [[file:tools/get_test_data.sh][=tools/get_test_data.sh=]]. From the repository root, =snakemake --cores 4= runs it inside an environment built from [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] (or add =--use-conda=; the root [[file:Snakefile][=Snakefile=]] includes [[file:workflows/test.smk][=workflows/test.smk=]]); add =--dry-run= to plan only.
 - Pinned outputs: =tools/check_expected_outputs.sh tests/full= compares 28 byte-stable fixture outputs to the md5 pins in [[file:tests/expected_outputs.md5][=tests/expected_outputs.md5=]] and 5 floating-point tables numerically (relative tolerance 1e-6) to copies in [[file:tests/expected][=tests/expected/=]].
-- Unit tests: =python -m pytest -q tests/unit= (known-answer tests of the end-motif extractor, the motif matrix, the read regions and the DELFI bins, and a test of the module's wrapper contract). Tests that need samtools or bedtools skip when they are not on PATH; =FRAG_REQUIRE_TOOLS=1= makes that an error.
+- Unit tests: =python -m pytest -q tests/unit= (known-answer tests of the end-motif extractor, the motif matrix, the read regions, the DELFI bins, the fragment BED, the bin counts, the length histograms, the ratios, the motif diversity score and the GC steps, and tests of the config schema and of the module's wrapper contract). Tests that need samtools, bedtools or Rscript skip when they are not on PATH; =FRAG_REQUIRE_TOOLS=1= makes that an error.
 - Continuous integration (GitHub Actions, on push to master and on pull requests): smk-dry (DAG dry run and unit tests), smk-run (full fixture run and pinned-output check), test-data (fixture rebuild).
 
 *** Directory structure
@@ -125,6 +124,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] Unit tests added for the fragment BED, the bin counts, the length histograms, the ratios, the motif diversity score, the GC steps and the config schema (7 files, 30 tests). One test is marked as an expected failure: the fragment BED step gives no fragment for a read pair that has another read between its mates in the coordinate-sorted BAM. The schema rejects a healthy library listed twice. No pipeline output changes.
   - [2026-09-24 Thu] Read regions, duplicates and bins (round 2 of v2). Every motif, motif-diversity, F-profile, fragment-length, ratio and arm z-score output changes. The filtered BAM keeps reads on chr1 to chr22 outside blacklisted bases (new rule [[file:workflows/frag.smk][=frag_read_regions=]], =bedtools subtract= of the blacklist, restoring the 2022 logic) instead of reads inside whole blacklist-free GC-filtered 5 Mb windows, which kept 1,573 Mb on kh_01 and no chrX; it also drops unmapped, secondary, duplicate and supplementary reads (=samtools view -q 30 -F 3332=). The alignment step marks duplicates (=samtools fixmate -m=, sort, =samtools markdup=). Fragment counts use DELFI 5 Mb bins rebuilt on hg38 by the Mathios 2021 rule (GC ≥ 0.3, Umap k100 mappability ≥ 0.9; 487 bins, 2.435 Gb; [[file:resources/data/delfi_bins_hg38.tsv][=resources/data/delfi_bins_hg38.tsv=]], built by [[file:tools/make_delfi_bins.py][=tools/make_delfi_bins.py=]]); config key [[file:config/config.schema.yaml][=delfi_bins=]] replaces =gc5mb=. On kh_01 (Validation) 11.9 % of primary reads are duplicates, the read regions keep 2.69 Gb of the 2.88 Gb of autosomes, 290,002,628 ends are counted (CC-end share 0.159, r = 0.9996 against round 1), and all 487 bins hold fragments. Verified: fixture run completes; kh_01 rerun exits 0.
   - [2026-09-24 Thu] Module contract and structure. Wrappers bind =R_FRAG= from the new key [[file:config/config.schema.yaml][=repo-dir=]] and rules run =R_FRAG/scripts/...=, so the module works when included from another directory; every rule declares a concurrency cost and the new key [[file:config/config.schema.yaml][=available-concurrency=]] sets the budget; the schema allows one reference and requires at least one healthy library, which must be among the selected libraries. The root [[file:Snakefile][=Snakefile=]] sets the fixture as its default target. Fixture pins hold across BLAS kernels (5 floating-point tables compared numerically) and fail when the pin file is truncated. New unit tests cover the read regions, the DELFI bins, the module contract and the subsampling, MAPQ, soft-clip and soft-mask cases of the end-motif extractor; =FRAG_REQUIRE_TOOLS=1= (set in CI) makes a missing tool an error. CI runs the fixture inside the env it builds, on node24 action versions. [[file:frag.org][=frag.org=]] follows the biopipe notebook skeleton (README, Repository setup with test-data tool, GitHub tests, LICENSE and CITATION blocks, processing Overview, Reference preparation, Reference, one Ideas). Snakemake is pinned to 9.21.0. Verified: unit tests pass; fixture run completes; pins ok.
   - [2026-09-24 Thu] End motifs are counted strand-aware from the reference at the 5′ end of every paired, primary, mapped, non-duplicate read with MAPQ ≥ 30 (=samtools view -q 30 -f 1 -F 3340=, both mates). The previous extraction keyed the end on read number (read 1's leftmost 4 bases, read 2's rightmost 4 bases reverse-complemented), so for every pair whose read 1 maps to the minus strand it returned the read's 3′ end, interior to the fragment whenever the fragment is longer than the read (about 40 % of motifs in Axel Hidalgo's measurement on one EM-seq library); its subsample was truncated in coordinate order, and it used MAPQ 60 and kept duplicates. [[file:scripts/frag_end_motifs.sh][=scripts/frag_end_motifs.sh=]] and [[file:scripts/frag_motif_matrix.py][=scripts/frag_motif_matrix.py=]] are adapted from the extractor by Axel Hidalgo, commit 7a5767ab1 (2026-09-18); rule =frag_sample_motifs= is now [[file:workflows/frag.smk][=frag_end_motifs=]], per-library outputs are =motifs/{library_id}.{ref_name}.motif_counts.tsv= (256 motifs plus =OTHER=), and a motif x library count matrix is written beside =all_motifs.tsv=. Config [[file:config/config.schema.yaml][=end_motif.max_ends=]] (null counts every end) and [[file:config/config.schema.yaml][=end_motif.seed=]] replace =n_motif= and =n_reads=. This changes every motif, motif-diversity and F-profile output, and changes the module interface, so v2.0.0 is the intended next tag. On the chr22 fixture lib001 counts 3,068 ends (CC-end share 0.121) and lib002 2,979 (0.105). On the full-genome healthy library kh_01 (Validation) every one of 192,998,342 qualifying reads is counted, CCCA, CCTG and CCAG lead the table (the old extraction had AAAA second), the CC-end share is 0.157 against 0.112 for the old extraction, and a 10 M =max_ends= subsample reproduces the all-ends fractions (r = 0.99998) with every chromosome sampled in proportion, where the old extraction sampled only chr1 to chr11. Verified: 10 known-answer unit tests pass; fixture run completes; kh_01 runs exit 0.
@@ -144,7 +144,7 @@ frag/
 - The tangled files under [[file:workflows][=workflows/=]], [[file:scripts][=scripts/=]], [[file:config][=config/=]], [[file:envs][=envs/=]], [[file:tools][=tools/=]], [[file:tests][=tests/=]] and =.github/= are complete and runnable as committed: clone, create the environment from [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]], and run =snakemake -n= from the repository root to plan the fixture run. Emacs is not needed to run or to read the pipeline.
 - [[file:frag.org][=frag.org=]] is the source of truth. Code changes are made there and tangled out; a change made directly to a tangled file is overwritten by the next tangle, so a contributor without Emacs sends the change as a patch naming the file, and the maintainer applies it in the org.
 - [[file:tools/shell/org_update.sh][=tools/shell/org_update.sh=]] tangles, exports README.md and runs the git workflow; it depends on the maintainer's Emacs setup.
-- =python -m pytest -q tests/unit= runs the unit tests; =FRAG_REQUIRE_TOOLS=1= makes a missing samtools or bedtools an error instead of a skip.
+- =python -m pytest -q tests/unit= runs the unit tests; =FRAG_REQUIRE_TOOLS=1= makes a missing samtools, bedtools or Rscript an error instead of a skip.
 - =tools/check_expected_outputs.sh tests/full= compares a fixture run with the pinned outputs; =--write= regenerates them after an intended output change.
 
 ** Repository setup and administration
@@ -844,16 +844,17 @@ properties:
       additionalProperties: false
       properties:
         url: {type: string, description: source of the FASTA (documentation only)}
-        name: {type: string}
-        input: {type: string, description: "reference FASTA (.fa.gz) under directories.inputs"}
+        name: {type: string, description: label for the reader (the workflow does not read it)}
+        input: {type: string, description: "reference FASTA (.fa or .fa.gz) under directories.inputs"}
   delfi_bins: {type: string, description: "DELFI 5 Mb bin table (TSV with header chr start end arm gc map blacklisted_bases), built by tools/make_delfi_bins.py"}
   blklist: {type: string, description: blacklist BED (.bed or .bed.gz)}
   cytoband: {type: string, description: UCSC cytoBand table for chromosome arms}
   healthy_libraries:
     type: array
     minItems: 1
+    uniqueItems: true
     items: {type: string}
-    description: library ids used as the healthy reference (GC summary, arm z-scores)
+    description: "library ids used as the healthy reference (GC summary, arm z-scores). Each must be a selected library. With one healthy library the arm z-scores are NA."
   fastp:
     type: object
     additionalProperties: false
@@ -1022,7 +1023,7 @@ Main outputs (paths under =D_FRAG=; =lib= is a library id, =ref= the reference n
 #   CONDA_FRAG               path of the frag conda env yaml
 #   FRAG_LIBRARY_IDS         library ids to process
 #   FRAG_HEALTHY_LIBRARIES   library ids used as the healthy reference
-#   FRAG_REF_INPUTS          dict ref_name -> path of the reference FASTA (.fa.gz)
+#   FRAG_REF_INPUTS          dict ref_name -> path of the reference FASTA (.fa or .fa.gz)
 #   FRAG_FASTP_EXTRA         extra fastp arguments (string, may be empty)
 #   FRAG_DELFI_BINS          DELFI 5 Mb bin table (chr start end arm gc map blacklisted_bases)
 #   FRAG_BLKLIST             blacklist BED (.bed or .bed.gz)
@@ -1510,7 +1511,10 @@ rule frag_bam_to_frag_bed:
 set -euo pipefail
 
 # bam_to_frag_bed.sh
-# Convert a name-sorted/fixmated BAM to a fragment-level BED with GC and length.
+# Convert a BAM of fixmated read pairs to a fragment-level BED with GC and length.
+# bedtools bamtobed -bedpe pairs two records only when they are adjacent in the
+# BAM. The pipeline passes the coordinate-sorted filtered BAM, so a pair with
+# another read between its mates gives no row.
 # Output columns: chr, start, end, gc_fraction, fragment_length
 # Usage: bam_to_frag_bed.sh <in.bam> <ref.fa> <out.bed>
 
@@ -1862,8 +1866,10 @@ rule frag_gc_sample:
 #!/usr/bin/env Rscript
 
 # -----------------------------------------------------------------------------
-# sample_frags_by_gc.R — GC-weighted resample of fragments toward the healthy
-# GC profile (with replacement).
+# sample_frags_by_gc.R — GC-weighted resample of fragments (with replacement).
+# Each draw takes a fragment with probability proportional to the healthy
+# median fraction of its GC stratum, so the resampled share of a stratum is
+# proportional to the library's own share times the healthy share.
 # Input : healthy_med  — RDS of healthy median GC-strata fractions
 #         frag_file    — fragment BED (chr, start, end, gc_raw, len)
 # Output: sampled_file — resampled fragments (chr, start, end, len, gc_strata)
@@ -2034,7 +2040,8 @@ rule frag_window_count:
 set -euo pipefail
 
 # frag_window_int.sh
-# Count intersections of fragment BED with genomic bins.
+# Count intersections of fragment BED with genomic bins. A fragment that
+# overlaps two bins is counted in both.
 # Usage: frag_window_int.sh <fragments.bed> <bins.bed> <output.tmp>
 
 input="$1"
@@ -2087,7 +2094,8 @@ rule frag_count_merge:
 set -euo pipefail
 
 # count_merge.sh
-# Merge fragment count files into a single TSV.
+# Merge the *.tmp fragment count files of <counts_dir> into a single TSV. A
+# count file left in <counts_dir> by an earlier run is merged too.
 # Expects filenames: {library_id}.{ref_name}.cnt_{length}.tmp
 # Usage: count_merge.sh <counts_dir> <output.tsv>
 
@@ -4399,12 +4407,12 @@ include: "frag.smk"
 #+end_src
 
 *** Unit tests
-Known-answer tests for the end-motif scripts, run with =python -m pytest -q tests/unit= from the repository root. =conftest.py= puts =scripts/= on the Python path. The extractor tests build a 400 bp synthetic contig and a BAM from hand-written SAM records, and compute each expected motif by slicing the contig directly, independent of the script's samtools/bedtools route. They cover read 1 and read 2 on each strand (including the read-1-minus case that read-number keying gets wrong), duplicate, secondary, supplementary, mate-unmapped and MAPQ 29 reads (excluded), a soft-clipped read, an end whose 4-mer contains N (counted in =OTHER=), and the =max_ends= subsampling rule. Tests that need samtools and bedtools skip when those are not on PATH, unless =FRAG_REQUIRE_TOOLS=1= (set in CI), which turns a missing tool into a failure. The extractor tests were checked against 15 mutants of =scripts/frag_end_motifs.sh= (changed flag masks, MAPQ 20, 31 and 60, a coordinate-order =head= subsample, a per-read random subsample, a halved subsample fraction, an ignored seed, no uppercasing). Every mutant fails at least one test except dropping =-f 1=: a paired-end alignment holds no read without flag 0x1, so no fixture read tells the two apart. The matrix tests check orientation (motifs as rows, libraries as columns in the order given), values, fractions summing to 1, and library ids containing dots.
+Known-answer tests for the end-motif scripts, run with =python -m pytest -q tests/unit= from the repository root. =conftest.py= puts =scripts/= on the Python path. The extractor tests build a 400 bp synthetic contig and a BAM from hand-written SAM records, and compute each expected motif by slicing the contig directly, independent of the script's samtools/bedtools route. They cover read 1 and read 2 on each strand (including the read-1-minus case that read-number keying gets wrong), duplicate, secondary, supplementary, mate-unmapped and MAPQ 29 reads (excluded), a soft-clipped read, an end whose 4-mer contains N (counted in =OTHER=), and the =max_ends= subsampling rule. Tests that need samtools, bedtools or Rscript skip when those are not on PATH, unless =FRAG_REQUIRE_TOOLS=1= (set in CI), which turns a missing tool into a failure. The extractor tests were checked against 15 mutants of =scripts/frag_end_motifs.sh= (changed flag masks, MAPQ 20, 31 and 60, a coordinate-order =head= subsample, a per-read random subsample, a halved subsample fraction, an ignored seed, no uppercasing). Every mutant fails at least one test except dropping =-f 1=: a paired-end alignment holds no read without flag 0x1, so no fixture read tells the two apart. The matrix tests check orientation (motifs as rows, libraries as columns in the order given), values, fractions summing to 1, and library ids containing dots.
 
 #+begin_src python :tangle ./tests/unit/conftest.py :mkdirp yes
 """pytest setup: put scripts/ on sys.path so tests can import frag's Python scripts.
 
-Tests that need samtools and bedtools skip when those are not on PATH. With
+Tests that need samtools, bedtools or Rscript skip when those are not on PATH. With
 FRAG_REQUIRE_TOOLS=1 (set in CI) a missing tool stops the run instead, so a
 broken environment cannot pass by skipping.
 """
@@ -4418,7 +4426,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-REQUIRED_TOOLS = ("samtools", "bedtools")
+REQUIRED_TOOLS = ("samtools", "bedtools", "Rscript")
 
 
 def pytest_configure(config):
@@ -4975,6 +4983,542 @@ def test_wrong_header_fails(tmp_path):
     res, _ = run(tmp_path, "chr\tstart\tend\tgc\nchr1\t0\t5000000\t0.41\n")
     assert res.returncode != 0
     assert "expected chr start end arm gc map blacklisted_bases" in res.stderr
+#+end_src
+
+Our frag fragment-BED tests run the BAM-to-fragment-BED script on a coordinate-sorted BAM built from hand-written read pairs on a 400 bp synthetic contig, and count the expected GC fraction of each fragment from the contig slice. Two pairs whose mates are adjacent in the BAM give two rows. A pair with another read between its mates gives no row, and the test of that case is marked as a strict expected failure (=xfail=).
+
+#+begin_src python :tangle ./tests/unit/test_frag_bed.py :mkdirp yes
+"""Known-answer tests for scripts/bam_to_frag_bed.sh.
+
+A 400 bp synthetic contig and hand-written SAM records give the expected
+fragment rows: chr, start, end (0-based, half-open), GC fraction and length.
+The expected GC fraction is counted here from the contig slice, independent of
+the script's bedtools route. The BAM is coordinate-sorted and indexed, as
+scripts/filter_alignments.sh writes the filtered BAM.
+"""
+
+import random
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "bam_to_frag_bed.sh"
+READ_LEN = 30
+REF = "".join(random.Random(11).choice("ACGT") for _ in range(400))
+
+pytestmark = pytest.mark.skipif(
+    not (shutil.which("samtools") and shutil.which("bedtools")),
+    reason="samtools and bedtools must be on PATH",
+)
+
+
+def pair(name, left, right):
+    """Read 1 on the plus strand at 1-based left, read 2 on the minus strand at right."""
+    return [
+        f"{name}\t99\tchrT\t{left}\t60\t{READ_LEN}M\t=\t{right}\t0\t*\t*",
+        f"{name}\t147\tchrT\t{right}\t60\t{READ_LEN}M\t=\t{left}\t0\t*\t*",
+    ]
+
+
+def fragment(left, right):
+    """Expected row of a pair: read 1's first base to read 2's last base."""
+    start, end = left - 1, right - 1 + READ_LEN
+    seq = REF[start:end]
+    gc = (seq.count("G") + seq.count("C")) / len(seq)
+    return ("chrT", start, end, gc, end - start)
+
+
+def run(tmp_path, sam_lines):
+    fa = tmp_path / "ref.fa"
+    fa.write_text(">chrT\n" + REF + "\n")
+    subprocess.run(["samtools", "faidx", str(fa)], check=True)
+    sam = tmp_path / "in.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chrT\tLN:400\n"
+        + "".join(line + "\n" for line in sam_lines)
+    )
+    bam = tmp_path / "in.bam"
+    subprocess.run(["samtools", "sort", "-o", str(bam), str(sam)], check=True)
+    subprocess.run(["samtools", "index", str(bam)], check=True)
+    out = tmp_path / "frag.bed"
+    res = subprocess.run(
+        ["bash", str(SCRIPT), str(bam), str(fa), str(out)],
+        capture_output=True,
+        text=True,
+    )
+    rows = []
+    if out.exists():
+        for line in out.read_text().splitlines():
+            chrom, start, end, gc, length = line.split("\t")
+            rows.append((chrom, int(start), int(end), float(gc), int(length)))
+    return res, sorted(rows)
+
+
+def assert_rows(rows, expected):
+    expected = sorted(expected)
+    assert [r[:3] + r[4:] for r in rows] == [e[:3] + e[4:] for e in expected]
+    for got, want in zip(rows, expected):
+        assert got[3] == pytest.approx(want[3], abs=1e-6)
+
+
+def test_one_row_per_pair_when_mates_are_adjacent(tmp_path):
+    res, rows = run(tmp_path, pair("a", 11, 121) + pair("b", 201, 331))
+    assert res.returncode == 0, res.stderr
+    assert_rows(rows, [fragment(11, 121), fragment(201, 331)])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="bedtools bamtobed -bedpe pairs adjacent records only, and the script "
+    "passes it a coordinate-sorted BAM: a pair with another read between its "
+    "mates gives no fragment",
+)
+def test_one_row_per_pair_when_another_read_lies_between_the_mates(tmp_path):
+    # Read 1 of pair b starts between the two reads of pair a.
+    res, rows = run(tmp_path, pair("a", 11, 121) + pair("b", 41, 151))
+    assert res.returncode == 0, res.stderr
+    assert_rows(rows, [fragment(11, 121), fragment(41, 151)])
+
+
+def test_bam_without_reads_fails(tmp_path):
+    res, _ = run(tmp_path, [])
+    assert res.returncode != 0
+    assert "zero reads" in res.stderr
+#+end_src
+
+The bin-count tests run the length-split script on fragments of 99, 100, 150, 151, 220, and 221 bp and assert that the short file holds 100 and 150 and the long file 151 and 220. They run the bin-count script on three bins and three fragments that each lie inside one bin, and the merge script on the count files of two libraries.
+
+#+begin_src python :tangle ./tests/unit/test_window_counts.py :mkdirp yes
+"""Known-answer tests for the DELFI count scripts: scripts/frag_window_sum.sh,
+scripts/frag_window_int.sh and scripts/count_merge.sh."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+
+
+def row(length, gc="0.41"):
+    """One sampled-fragment row: chr, start, end, length, GC stratum."""
+    return f"chrT\t0\t{length}\t{length}\t{gc}\n"
+
+
+def test_short_is_100_to_150_and_long_is_151_to_220(tmp_path):
+    frags = tmp_path / "sampled.bed"
+    frags.write_text("".join(row(n) for n in (99, 100, 150, 151, 220, 221)))
+    short, long_ = tmp_path / "short.bed", tmp_path / "long.bed"
+    subprocess.run(
+        ["bash", str(SCRIPTS / "frag_window_sum.sh"), str(frags), str(short), str(long_)],
+        check=True,
+    )
+    assert short.read_text() == row(100) + row(150)
+    assert long_.read_text() == row(151) + row(220)
+
+
+@pytest.mark.skipif(not shutil.which("bedtools"), reason="bedtools must be on PATH")
+def test_fragments_are_counted_in_their_bin(tmp_path):
+    bins = tmp_path / "bins.bed"
+    bins.write_text(
+        "chrT\t0\t1000\t0.41\nchrT\t1000\t2000\t0.45\nchrT\t2000\t3000\t0.50\n"
+    )
+    frags = tmp_path / "short.bed"
+    frags.write_text(
+        "chrT\t100\t250\t150\t0.40\n"
+        "chrT\t300\t440\t140\t0.41\n"
+        "chrT\t1200\t1330\t130\t0.40\n"
+    )
+    out = tmp_path / "counts.tmp"
+    subprocess.run(
+        ["bash", str(SCRIPTS / "frag_window_int.sh"), str(frags), str(bins), str(out)],
+        check=True,
+    )
+    assert out.read_text() == (
+        "chrT\t0\t1000\t0.41\t2\nchrT\t1000\t2000\t0.45\t1\nchrT\t2000\t3000\t0.50\t0\n"
+    )
+
+
+def test_merge_labels_each_row_with_library_and_length_class(tmp_path):
+    counts = tmp_path / "counts"
+    counts.mkdir()
+    (counts / "libA.chrT.cnt_short.tmp").write_text("chrT\t0\t1000\t0.41\t3\n")
+    (counts / "libA.chrT.cnt_long.tmp").write_text("chrT\t0\t1000\t0.41\t7\n")
+    (counts / "libB.chrT.cnt_short.tmp").write_text("chrT\t0\t1000\t0.41\t4\n")
+    (counts / "libB.chrT.cnt_long.tmp").write_text("chrT\t0\t1000\t0.41\t8\n")
+    out = tmp_path / "frag_counts.tsv"
+    subprocess.run(
+        ["bash", str(SCRIPTS / "count_merge.sh"), str(counts), str(out)], check=True
+    )
+    lines = out.read_text().splitlines()
+    assert lines[0] == "library\tlen_class\tchr\tstart\tend\tgc\tcount"
+    assert sorted(lines[1:]) == [
+        "libA\tlong\tchrT\t0\t1000\t0.41\t7",
+        "libA\tshort\tchrT\t0\t1000\t0.41\t3",
+        "libB\tlong\tchrT\t0\t1000\t0.41\t8",
+        "libB\tshort\tchrT\t0\t1000\t0.41\t4",
+    ]
+#+end_src
+
+The length-histogram tests give [[file:scripts/frag_length_hist.R][=scripts/frag_length_hist.R=]] six fragments and the range 30 to 35 bp, and assert the count at each length with zeros filled in and the two fragments outside the range left out. They give [[file:scripts/frag_length_freq_matrix.R][=scripts/frag_length_freq_matrix.R=]] the histograms of two libraries and assert the count matrix and the frequencies, which sum to 1 per library.
+
+#+begin_src python :tangle ./tests/unit/test_length_hist.py :mkdirp yes
+"""Known-answer tests for scripts/frag_length_hist.R and
+scripts/frag_length_freq_matrix.R."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("Rscript"), reason="Rscript must be on PATH"
+)
+
+
+def rscript(name, *args):
+    subprocess.run(["Rscript", str(SCRIPTS / name), *map(str, args)], check=True)
+
+
+def test_histogram_counts_each_length_in_range_and_fills_zeros(tmp_path):
+    bed = tmp_path / "libA.chrT.frag.bed"
+    # Lengths 29 and 36 lie outside the range 30 to 35.
+    bed.write_text(
+        "".join(f"chrT\t0\t{n}\t0.41\t{n}\n" for n in (29, 30, 30, 32, 35, 36))
+    )
+    out = tmp_path / "libA.chrT.length_hist.tsv"
+    rscript("frag_length_hist.R", bed, out, 30, 35)
+    assert out.read_text() == "length\tcount\n30\t2\n31\t0\n32\t1\n33\t0\n34\t0\n35\t1\n"
+
+
+def test_matrices_hold_one_row_per_library_and_frequencies_sum_to_one(tmp_path):
+    a = tmp_path / "libA.chrT.length_hist.tsv"
+    b = tmp_path / "libB.chrT.length_hist.tsv"
+    a.write_text("length\tcount\n30\t2\n31\t0\n32\t2\n")
+    b.write_text("length\tcount\n30\t1\n31\t1\n32\t2\n")
+    counts_csv, freqs_csv = tmp_path / "counts.csv", tmp_path / "freqs.csv"
+    rscript("frag_length_freq_matrix.R", f"{a} {b}", counts_csv, freqs_csv)
+    counts = pd.read_csv(counts_csv, index_col=0)
+    freqs = pd.read_csv(freqs_csv, index_col=0)
+    for df in (counts, freqs):
+        assert list(df.index) == ["libA", "libB"]
+        assert list(df.columns) == ["30", "31", "32"]
+    assert counts.loc["libA"].tolist() == [2, 0, 2]
+    assert counts.loc["libB"].tolist() == [1, 1, 2]
+    assert freqs.loc["libA"].tolist() == [0.5, 0.0, 0.5]
+    assert freqs.loc["libB"].tolist() == [0.25, 0.25, 0.5]
+#+end_src
+
+The ratio tests give [[file:scripts/make_ratios.R][=scripts/make_ratios.R=]] short and long counts of two libraries in two bins and assert the short/long ratio and its value centered within the library. They give [[file:scripts/ratio_row_normalize.R][=scripts/ratio_row_normalize.R=]] ratios of 1, 2, 3 and 2, 4, 6 in three bins, which both become -1, 0, 1, with a chrX bin and a bin that one library lacks, which are dropped.
+
+#+begin_src python :tangle ./tests/unit/test_ratios.py :mkdirp yes
+"""Known-answer tests for scripts/make_ratios.R and
+scripts/ratio_row_normalize.R."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("Rscript"), reason="Rscript must be on PATH"
+)
+
+
+def rscript(name, *args):
+    subprocess.run(["Rscript", str(SCRIPTS / name), *map(str, args)], check=True)
+
+
+def test_ratio_is_short_over_long_centered_within_each_library(tmp_path):
+    counts = tmp_path / "chrT.frag_counts.tsv"
+    counts.write_text(
+        "library\tlen_class\tchr\tstart\tend\tgc\tcount\n"
+        "libA\tshort\tchr1\t0\t100\t0.41\t10\n"
+        "libA\tlong\tchr1\t0\t100\t0.41\t20\n"
+        "libA\tshort\tchr1\t100\t200\t0.45\t30\n"
+        "libA\tlong\tchr1\t100\t200\t0.45\t20\n"
+        "libB\tshort\tchr1\t0\t100\t0.41\t5\n"
+        "libB\tlong\tchr1\t0\t100\t0.41\t10\n"
+        "libB\tshort\tchr1\t100\t200\t0.45\t5\n"
+        "libB\tlong\tchr1\t100\t200\t0.45\t20\n"
+    )
+    out = tmp_path / "chrT.ratios.tsv"
+    rscript("make_ratios.R", counts, out)
+    got = pd.read_csv(out, sep="\t")
+    assert list(got.columns) == [
+        "library",
+        "chr",
+        "start",
+        "end",
+        "fract",
+        "ratio.centered",
+    ]
+    got = got.set_index(["library", "start"])
+    # libA: 10/20 and 30/20, mean 1.0. libB: 5/10 and 5/20, mean 0.375.
+    assert got.loc[("libA", 0), "fract"] == pytest.approx(0.5)
+    assert got.loc[("libA", 100), "fract"] == pytest.approx(1.5)
+    assert got.loc[("libA", 0), "ratio.centered"] == pytest.approx(-0.5)
+    assert got.loc[("libA", 100), "ratio.centered"] == pytest.approx(0.5)
+    assert got.loc[("libB", 0), "ratio.centered"] == pytest.approx(0.125)
+    assert got.loc[("libB", 100), "ratio.centered"] == pytest.approx(-0.125)
+
+
+def test_row_normalization_gives_each_library_mean_zero_and_sd_one(tmp_path):
+    rows = ["library\tchr\tstart\tend\tfract"]
+    for lib, scale in (("libA", 1), ("libB", 2)):
+        for i, start in enumerate((0, 100, 200)):
+            rows.append(f"{lib}\tchr1\t{start}\t{start + 100}\t{scale * (i + 1)}")
+        rows.append(f"{lib}\tchrX\t0\t100\t9")  # not an autosome: dropped
+    rows.append("libA\tchr2\t0\t100\t5")  # no value for libB: dropped
+    ratios = tmp_path / "chrT.ratios.tsv"
+    ratios.write_text("\n".join(rows) + "\n")
+    out = tmp_path / "chrT.ratios_normalized.csv"
+    rscript("ratio_row_normalize.R", ratios, out)
+    got = pd.read_csv(out, index_col=0)
+    assert list(got.index) == ["libA", "libB"]
+    assert list(got.columns) == ["chr1_0_100", "chr1_100_200", "chr1_200_300"]
+    # 1, 2, 3 and 2, 4, 6 both z-score to -1, 0, 1.
+    for lib in ("libA", "libB"):
+        assert got.loc[lib].tolist() == pytest.approx([-1.0, 0.0, 1.0])
+#+end_src
+
+The motif-diversity test gives [[file:scripts/frag_motif_diversity.R][=scripts/frag_motif_diversity.R=]] three fraction columns with a known Shannon entropy. The columns hold 256 equal fractions (score 1), one motif (score 0), and two motifs at 0.5 each (score log 2 / log 256 = 1/8).
+
+#+begin_src python :tangle ./tests/unit/test_motif_diversity.py :mkdirp yes
+"""Known-answer test for scripts/frag_motif_diversity.R: the motif diversity
+score is the Shannon entropy of the 256 motif fractions divided by log(256)."""
+
+import shutil
+import subprocess
+from itertools import product
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "frag_motif_diversity.R"
+MOTIFS = ["".join(p) for p in product("ACGT", repeat=4)]
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("Rscript"), reason="Rscript must be on PATH"
+)
+
+
+def test_uniform_is_one_single_motif_is_zero_two_equal_motifs_is_one_eighth(tmp_path):
+    fractions = pd.DataFrame(
+        {
+            "motif": MOTIFS,
+            "uniform": [1 / 256] * 256,
+            "single": [1.0 if m == "CCCA" else 0.0 for m in MOTIFS],
+            # Two motifs at 0.5 each: entropy log(2), and log(2) / log(256) = 1/8.
+            "two": [0.5 if m in ("CCCA", "AAAA") else 0.0 for m in MOTIFS],
+        }
+    )
+    tsv = tmp_path / "chrT.all_motifs.tsv"
+    fractions.to_csv(tsv, sep="\t", index=False)
+    out = tmp_path / "chrT.motif_diversity.csv"
+    subprocess.run(["Rscript", str(SCRIPT), str(tsv), str(out)], check=True)
+    got = pd.read_csv(out).set_index("library")["mds"]
+    assert list(got.index) == ["uniform", "single", "two"]
+    assert got["uniform"] == pytest.approx(1.0, abs=1e-9)
+    # The script replaces a zero fraction with 1e-10, which adds about 1e-7.
+    assert got["single"] == pytest.approx(0.0, abs=1e-6)
+    assert got["two"] == pytest.approx(0.125, abs=1e-6)
+#+end_src
+
+The GC-step tests assert the fraction of fragments per two-decimal GC stratum from [[file:scripts/gc_distro.R][=scripts/gc_distro.R=]] (with a library id that holds a dot), and the median fraction per stratum over two libraries from [[file:scripts/make_healthy_gc_summary.R][=scripts/make_healthy_gc_summary.R=]]. For [[file:scripts/sample_frags_by_gc.R][=scripts/sample_frags_by_gc.R=]] they assert properties that do not depend on the sampling weights: the output has one row per input fragment of a stratum in the healthy table, fragments of other strata are dropped, and two runs give the same file.
+
+#+begin_src python :tangle ./tests/unit/test_gc_steps.py :mkdirp yes
+"""Tests for the fragment GC steps: scripts/gc_distro.R,
+scripts/make_healthy_gc_summary.R and scripts/sample_frags_by_gc.R."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("Rscript"), reason="Rscript must be on PATH"
+)
+
+
+def rscript(name, *args):
+    subprocess.run(["Rscript", str(SCRIPTS / name), *map(str, args)], check=True)
+
+
+def write_frag_bed(path, gcs):
+    """One fragment row per GC value: chr, start, end, GC fraction, length."""
+    path.write_text(
+        "".join(f"chrT\t{i * 10}\t{i * 10 + 150}\t{gc}\t150\n" for i, gc in enumerate(gcs))
+    )
+
+
+def test_gc_distribution_is_the_fraction_of_fragments_per_two_decimal_stratum(tmp_path):
+    # The library id is the file name without .{ref_name}.frag.bed; it may hold a dot.
+    bed = tmp_path / "kh_01.rep2.chrT.frag.bed"
+    write_frag_bed(bed, ["0.400000", "0.404000", "0.410000", "0.500000"])
+    out = tmp_path / "gc_distro.csv"
+    rscript("gc_distro.R", bed, out)
+    got = pd.read_csv(out)
+    assert list(got.columns) == ["library_id", "gc_strata", "fract_frags"]
+    assert got["library_id"].tolist() == ["kh_01.rep2"] * 3
+    assert got["gc_strata"].tolist() == pytest.approx([0.40, 0.41, 0.50])
+    assert got["fract_frags"].tolist() == pytest.approx([0.5, 0.25, 0.25])
+
+
+def test_healthy_summary_is_the_median_fraction_per_stratum(tmp_path):
+    a, b = tmp_path / "libA.csv", tmp_path / "libB.csv"
+    a.write_text("library_id,gc_strata,fract_frags\nlibA,0.4,0.5\nlibA,0.41,0.25\nlibA,0.5,0.25\n")
+    b.write_text("library_id,gc_strata,fract_frags\nlibB,0.4,0.3\nlibB,0.41,0.6\nlibB,0.5,0.1\n")
+    rds, csv = tmp_path / "healthy_med.rds", tmp_path / "healthy_med.csv"
+    rscript("make_healthy_gc_summary.R", f"{a} {b}", rds)
+    subprocess.run(
+        ["Rscript", "-e", f'write.csv(readRDS("{rds}"), "{csv}", row.names = FALSE)'],
+        check=True,
+    )
+    got = pd.read_csv(csv)
+    assert list(got.columns) == ["gc_strata", "med_frag_fract"]
+    assert got["gc_strata"].tolist() == pytest.approx([0.40, 0.41, 0.50])
+    assert got["med_frag_fract"].tolist() == pytest.approx([0.4, 0.425, 0.175])
+
+
+def test_resample_keeps_the_row_count_drops_unknown_strata_and_is_seeded(tmp_path):
+    rds = tmp_path / "healthy_med.rds"
+    subprocess.run(
+        [
+            "Rscript",
+            "-e",
+            "saveRDS(data.frame(gc_strata = c(0.4, 0.5), "
+            f'med_frag_fract = c(0.75, 0.25)), "{rds}")',
+        ],
+        check=True,
+    )
+    bed = tmp_path / "libA.chrT.frag.bed"
+    # 20 fragments at GC 0.40, 10 at 0.50, and 10 at 0.60, a stratum the
+    # healthy table does not hold.
+    write_frag_bed(bed, ["0.400000"] * 20 + ["0.500000"] * 10 + ["0.600000"] * 10)
+    out1, out2 = tmp_path / "sampled1.bed", tmp_path / "sampled2.bed"
+    rscript("sample_frags_by_gc.R", rds, bed, out1)
+    rscript("sample_frags_by_gc.R", rds, bed, out2)
+    assert out1.read_text() == out2.read_text()
+    got = pd.read_csv(out1, sep="\t", header=None)
+    got.columns = ["chr", "start", "end", "len", "gc_strata"]
+    assert len(got) == 30
+    assert set(got["gc_strata"].round(2)) <= {0.4, 0.5}
+    # Each sampled row is one of the 30 input fragments of a known stratum.
+    assert set(got["start"]) <= set(range(0, 300, 10))
+    assert (got["end"] - got["start"]).eq(150).all() and got["len"].eq(150).all()
+#+end_src
+
+The config-schema tests check that [[file:config/test.yaml][=config/test.yaml=]] and [[file:config/common.yaml][=config/common.yaml=]] pass [[file:config/config.schema.yaml][=config/config.schema.yaml=]], that the template sets each declared key, that 11 wrong configs fail (a missing required key, no healthy library, a healthy library listed twice, zero concurrency, two references, a reference name with a dot, =max_ends= of 0 or as text, an unknown nested key, a non-integer component count), and that the schema declares exactly the top-level keys [[file:workflows/test.smk][=workflows/test.smk=]] reads.
+
+#+begin_src python :tangle ./tests/unit/test_config_schema.py :mkdirp yes
+"""config/config.schema.yaml: the committed configs pass, wrong configs fail,
+and the schema declares exactly the top-level keys workflows/test.smk reads."""
+
+import copy
+import re
+from pathlib import Path
+
+import pytest
+
+yaml = pytest.importorskip("yaml")
+jsonschema = pytest.importorskip("jsonschema")
+
+REPO = Path(__file__).resolve().parents[2]
+SCHEMA = yaml.safe_load((REPO / "config" / "config.schema.yaml").read_text())
+VALIDATOR = jsonschema.Draft202012Validator(SCHEMA)
+
+
+def load(name):
+    return yaml.safe_load((REPO / "config" / name).read_text())
+
+
+def errors(cfg):
+    return [e.message for e in VALIDATOR.iter_errors(cfg)]
+
+
+def test_schema_is_a_valid_schema():
+    jsonschema.Draft202012Validator.check_schema(SCHEMA)
+
+
+@pytest.mark.parametrize("name", ["test.yaml", "common.yaml"])
+def test_committed_config_passes(name):
+    assert errors(load(name)) == []
+
+
+def test_template_sets_every_declared_key():
+    assert sorted(set(SCHEMA["properties"]) - set(load("common.yaml"))) == []
+
+
+def drop(key):
+    def change(cfg):
+        del cfg[key]
+
+    return change
+
+
+def put(path, value):
+    def change(cfg):
+        node = cfg
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = value
+
+    return change
+
+
+def two_references(cfg):
+    cfg["frag_ref_assemblies"]["second"] = {"input": "second.fa.gz"}
+
+
+def dotted_reference_name(cfg):
+    cfg["frag_ref_assemblies"] = {"hg38.p14": {"input": "hg38.fa.gz"}}
+
+
+WRONG = {
+    "missing required key": drop("delfi_bins"),
+    "no healthy library": put(["healthy_libraries"], []),
+    "healthy library listed twice": put(["healthy_libraries"], ["lib001", "lib001"]),
+    "zero concurrency": put(["available-concurrency"], 0),
+    "two references": two_references,
+    "reference name with a dot": dotted_reference_name,
+    "max_ends of zero": put(["end_motif", "max_ends"], 0),
+    "max_ends as text": put(["end_motif", "max_ends"], "1e7"),
+    "unknown key under directories": put(["directories", "tmp"], "/tmp"),
+    "unknown key under end_motif": put(["end_motif", "n_motif"], 4),
+    "non-integer component count": put(["nmf", "n_components"], 2.5),
+}
+
+
+@pytest.mark.parametrize("case", sorted(WRONG))
+def test_wrong_config_fails(case):
+    cfg = copy.deepcopy(load("test.yaml"))
+    WRONG[case](cfg)
+    assert errors(cfg), case
+
+
+def test_schema_declares_exactly_the_keys_the_wrapper_reads():
+    wrapper = (REPO / "workflows" / "test.smk").read_text()
+    read = set(re.findall(r'config(?:\.get\(|\[)"([^"]+)"', wrapper))
+    assert read, "no config reads found"
+    assert sorted(read ^ set(SCHEMA["properties"])) == []
 #+end_src
 
 *** Pinned outputs
@@ -5697,7 +6241,6 @@ echo done > round2.done
 - =config/cfdna-test.yaml= and =workflows/cfdna-test.smk= are a per-machine configuration and wrapper for the kh_01 full-genome check on jeff-beast, tracked here under Validation.
 - =resources/= holds files no rule reads: the export tooling and research files (=inline_html.py=, =org.css=, =frag_refs.bib=, the report HTML and the Mathios supplementary xlsx), and in =resources/data/= the older bin and region files =keep.bed=, =gc.bed=, =gc5mb.tsv= and =hg19-blacklist.v2.bed.gz=, and the Mathios 2021 bin table kept as the reference the hg38 bins are compared against.
 - =config/precommit_git_hook= is tracked (pre-existing).
-- =tools/get_test_data.sh= deletes and rebuilds =tests/full/inputs/=, which also holds two committed fixtures it does not rebuild (=cytoBand.chr22.txt=, =delfi_bins.chr22.tsv=); restore them with =git checkout -- tests/full/inputs= after running it.
 - Undeclared config keys warn, they do not fail (as in rmeth).
 
 ** Fragment Length Window Optimization for cfDNA ctDNA Enrichment :bioinfo_dev:
@@ -6487,3 +7030,5 @@ Published methods and resources the pipeline depends on (each checked against it
   If the natural share is large, keep duplicates for length and end-motif counts, or deduplicate only within pairs that also match in sequence. The same question applies to the EM-seq pipeline's dupsifter step ([[id:f6cfad3a-21c6-4c33-94e2-0a6cb53a5fe3][emseq Ideas]]). rmeth already measures one form of it: satellite molecules are marked as PCR duplicates 4 to 6 times as often as Alu or L1 molecules at the same depth, the excess expected from identical molecules drawn from different satellite copies ([[file:~/repos/rmeth/rmeth.org::*Duplicate reads][rmeth Validation, Duplicate reads]]).
 - *Worked example: the fragment-length distribution with and without BWA's proper-pair filter.* BWA-MEM sets the proper-pair flag (0x2) from an insert-size distribution it infers per library, so a =-f 2= filter cuts the cfDNA length distribution at the edge of that inferred range and removes the dinucleosome peak. Measured on the breast plasma EM-seq library PRO_6_L2 (bwa-meth, first 4 M read-1 records of the coordinate-sorted BAM, MAPQ ≥ 30), nearly every pair up to 264 bp is flagged (2,517 of about 3.65 M pairs of 250 bp or less are not), the flag falls off between 265 and 279 bp (270-274 bp: 10,061 flagged, 5,833 not), and no pair of 280 bp or longer is flagged. Filtering instead on inward-facing mates on one chromosome with a fragment of at most 1,000 bp keeps every flagged read and adds 254,778 (6.8% more), 94% of them 280 to 1,000 bp. The worked example is one figure, the length histogram of one library drawn twice (=-f 2= against the orientation filter), with the cut marked, and the same pair of counts for a WGS library aligned with plain BWA-MEM to show the cut position depends on the library's own inferred distribution. frag itself filters on neither the flag nor a length cap (its fragment BED keeps same-chromosome pairs from =bamtobed -bedpe=), so it keeps the long fragments. The EM-seq pipeline's two =-f 2= filters were replaced with the orientation filter on [2026-09-25 Fri] ([[id:f6cfad3a-21c6-4c33-94e2-0a6cb53a5fe3][emseq]], =EMSEQ_PAIR_FILTER=). Raised by Axel Hidalgo in the SU2C meeting of 2026-09-25, where Peter's samples showed the same loss.
 - F-profile component selection: choose the NMF rank by reconstruction error and cophenetic correlation, as in the Zhou 2023 PNAS supplement [cite:@zhou2023]
+
+#+PROPERTY: header-args :padline no

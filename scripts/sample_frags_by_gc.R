@@ -1,8 +1,10 @@
 #!/usr/bin/env Rscript
 
 # -----------------------------------------------------------------------------
-# sample_frags_by_gc.R — GC-weighted resample of fragments toward the healthy
-# GC profile (with replacement).
+# sample_frags_by_gc.R — GC-weighted resample of fragments (with replacement).
+# Each draw takes a fragment with probability proportional to the healthy
+# median fraction of its GC stratum, so the resampled share of a stratum is
+# proportional to the library's own share times the healthy share.
 # Input : healthy_med  — RDS of healthy median GC-strata fractions
 #         frag_file    — fragment BED (chr, start, end, gc_raw, len)
 # Output: sampled_file — resampled fragments (chr, start, end, len, gc_strata)

@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # count_merge.sh
-# Merge fragment count files into a single TSV.
+# Merge the *.tmp fragment count files of <counts_dir> into a single TSV. A
+# count file left in <counts_dir> by an earlier run is merged too.
 # Expects filenames: {library_id}.{ref_name}.cnt_{length}.tmp
 # Usage: count_merge.sh <counts_dir> <output.tsv>
 

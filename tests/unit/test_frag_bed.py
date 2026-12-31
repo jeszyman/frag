@@ -1,0 +1,99 @@
+"""Known-answer tests for scripts/bam_to_frag_bed.sh.
+
+A 400 bp synthetic contig and hand-written SAM records give the expected
+fragment rows: chr, start, end (0-based, half-open), GC fraction and length.
+The expected GC fraction is counted here from the contig slice, independent of
+the script's bedtools route. The BAM is coordinate-sorted and indexed, as
+scripts/filter_alignments.sh writes the filtered BAM.
+"""
+
+import random
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "bam_to_frag_bed.sh"
+READ_LEN = 30
+REF = "".join(random.Random(11).choice("ACGT") for _ in range(400))
+
+pytestmark = pytest.mark.skipif(
+    not (shutil.which("samtools") and shutil.which("bedtools")),
+    reason="samtools and bedtools must be on PATH",
+)
+
+
+def pair(name, left, right):
+    """Read 1 on the plus strand at 1-based left, read 2 on the minus strand at right."""
+    return [
+        f"{name}\t99\tchrT\t{left}\t60\t{READ_LEN}M\t=\t{right}\t0\t*\t*",
+        f"{name}\t147\tchrT\t{right}\t60\t{READ_LEN}M\t=\t{left}\t0\t*\t*",
+    ]
+
+
+def fragment(left, right):
+    """Expected row of a pair: read 1's first base to read 2's last base."""
+    start, end = left - 1, right - 1 + READ_LEN
+    seq = REF[start:end]
+    gc = (seq.count("G") + seq.count("C")) / len(seq)
+    return ("chrT", start, end, gc, end - start)
+
+
+def run(tmp_path, sam_lines):
+    fa = tmp_path / "ref.fa"
+    fa.write_text(">chrT\n" + REF + "\n")
+    subprocess.run(["samtools", "faidx", str(fa)], check=True)
+    sam = tmp_path / "in.sam"
+    sam.write_text(
+        "@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chrT\tLN:400\n"
+        + "".join(line + "\n" for line in sam_lines)
+    )
+    bam = tmp_path / "in.bam"
+    subprocess.run(["samtools", "sort", "-o", str(bam), str(sam)], check=True)
+    subprocess.run(["samtools", "index", str(bam)], check=True)
+    out = tmp_path / "frag.bed"
+    res = subprocess.run(
+        ["bash", str(SCRIPT), str(bam), str(fa), str(out)],
+        capture_output=True,
+        text=True,
+    )
+    rows = []
+    if out.exists():
+        for line in out.read_text().splitlines():
+            chrom, start, end, gc, length = line.split("\t")
+            rows.append((chrom, int(start), int(end), float(gc), int(length)))
+    return res, sorted(rows)
+
+
+def assert_rows(rows, expected):
+    expected = sorted(expected)
+    assert [r[:3] + r[4:] for r in rows] == [e[:3] + e[4:] for e in expected]
+    for got, want in zip(rows, expected):
+        assert got[3] == pytest.approx(want[3], abs=1e-6)
+
+
+def test_one_row_per_pair_when_mates_are_adjacent(tmp_path):
+    res, rows = run(tmp_path, pair("a", 11, 121) + pair("b", 201, 331))
+    assert res.returncode == 0, res.stderr
+    assert_rows(rows, [fragment(11, 121), fragment(201, 331)])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="bedtools bamtobed -bedpe pairs adjacent records only, and the script "
+    "passes it a coordinate-sorted BAM: a pair with another read between its "
+    "mates gives no fragment",
+)
+def test_one_row_per_pair_when_another_read_lies_between_the_mates(tmp_path):
+    # Read 1 of pair b starts between the two reads of pair a.
+    res, rows = run(tmp_path, pair("a", 11, 121) + pair("b", 41, 151))
+    assert res.returncode == 0, res.stderr
+    assert_rows(rows, [fragment(11, 121), fragment(41, 151)])
+
+
+def test_bam_without_reads_fails(tmp_path):
+    res, _ = run(tmp_path, [])
+    assert res.returncode != 0
+    assert "zero reads" in res.stderr

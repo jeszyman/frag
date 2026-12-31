@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # frag_window_int.sh
-# Count intersections of fragment BED with genomic bins.
+# Count intersections of fragment BED with genomic bins. A fragment that
+# overlaps two bins is counted in both.
 # Usage: frag_window_int.sh <fragments.bed> <bins.bed> <output.tmp>
 
 input="$1"
