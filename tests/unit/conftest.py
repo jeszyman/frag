@@ -1,6 +1,6 @@
 """pytest setup: put scripts/ on sys.path so tests can import frag's Python scripts.
 
-Tests that need samtools, bedtools or Rscript skip when those are not on PATH. With
+Tests that need samtools, bedtools, Rscript or snakemake skip when those are not on PATH. With
 FRAG_REQUIRE_TOOLS=1 (set in CI) a missing tool stops the run instead, so a
 broken environment cannot pass by skipping.
 """
@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-REQUIRED_TOOLS = ("samtools", "bedtools", "Rscript")
+REQUIRED_TOOLS = ("samtools", "bedtools", "Rscript", "snakemake")
 
 
 def pytest_configure(config):

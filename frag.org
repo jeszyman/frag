@@ -124,6 +124,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] A run stops at startup on a sample sheet that lacks the =r1_basename=, =r2_basename=, or =library_id= column, on a selected library listed on two rows, and on a library ID with a dot. The wrapper checks the columns and the rows, and the module checks the IDs and constrains the =library_id= wildcard to names without a dot. A library ID with a dot was cut at the dot by the count merge and the length frequency matrix and kept whole by the other steps, and of two rows for one library the reads of the later row were used. The outputs of a valid sample sheet are unchanged. Verified: 62 unit tests pass; fixture run completes; pins ok.
   - [2026-12-31 Thu] The count merge reads the count files of the libraries in the run, which the rule passes to the script by name. A count file left in the counts folder by an earlier run with other libraries no longer enters the count table. The outputs are unchanged where the folder holds no such file. Verified: 57 unit tests pass; fixture run completes; pins ok; with a count file of a third library placed in the fixture's counts folder, the count table is byte-identical to the pinned table.
 - [2026-12-31 Thu] v3.0.0. The fragment BED holds every read pair of the filtered BAM.
   - [2026-12-31 Thu] The fragment BED has one row for each read pair in the filtered BAM. =bedtools bamtobed -bedpe= joins two records only when they are next to each other in the BAM, and since commit 02c06ec (2026-03-12) the filtered BAM has been coordinate-sorted, so a pair with another read between its two reads gave no row. The loss grew with sequencing depth and with fragment length. The BAM-to-fragment-BED script now places the two reads of each pair next to each other with =samtools collate=, drops a read whose mate is absent from the BAM, and sorts the rows by chromosome, start, and end. On the chr22 fixture lib001 gives 2,297 rows for its 2,297 pairs (1,839 rows before) and lib002 gives 2,089 rows for its 2,089 pairs (1,650 before). The outputs computed from the fragment BED change (length histograms, GC steps, bin counts, ratios, arm z-scores, and NMF length features), and the end-motif outputs do not. Fragment BEDs written by v1.0.0, v2.0.0, and any commit from 02c06ec on hold a subset of the read pairs. Verified: 54 unit tests pass; fixture run completes; pins ok.
@@ -802,7 +803,7 @@ dependencies:
 #+end_src
 
 ** Pipeline configuration
-A run is configured by one YAML file, checked at startup against =config/config.schema.yaml= by =check_config()= in the wrapper, which lists every violation and every undeclared top-level key in one pass and then stops. =config/common.yaml= is a template with placeholder paths for a new project; =config/test.yaml= (under Testing) configures the chr22 fixture. The sample sheet has one row per library (=r1_basename=, =r2_basename= relative to =directories.inputs=, =library_id=, =cohort=); =config/samples.tsv= is its template and =config/samples_test.tsv= the fixture sheet.
+A run is configured by one YAML file, checked at startup against =config/config.schema.yaml= by =check_config()= in the wrapper, which lists every violation and every undeclared top-level key in one pass and then stops. =config/common.yaml= is a template with placeholder paths for a new project; =config/test.yaml= (under Testing) configures the chr22 fixture. The sample sheet has one row per library (=r1_basename=, =r2_basename= relative to =directories.inputs=, =library_id=, =cohort=), and a library ID has no dot. A run stops at startup on a sample sheet that lacks the =r1_basename=, =r2_basename=, or =library_id= column, on a selected library listed on two rows, and on a library ID with a dot. [[file:config/samples.tsv][=config/samples.tsv=]] is the template of the sample sheet and [[file:config/samples_test.tsv][=config/samples_test.tsv=]] is the fixture sheet.
 
 *** Config schema
 #+begin_src yaml :tangle ./config/config.schema.yaml
@@ -1045,9 +1046,19 @@ Main outputs (paths under =D_FRAG=; =lib= is a library id, =ref= the reference n
 # - give CONDA_FRAG as an absolute path or a path relative to this file's
 #   directory (workflows/), which is how Snakemake resolves conda: paths;
 # - use reference names without dots (the {ref_name} wildcard is matched
-#   inside dotted file names).
+#   inside dotted file names);
+# - use library ids without dots (the {library_id} wildcard is matched the
+#   same way; an id with a dot stops the run when this file is included).
 #
 #########1#########2#########3#########4#########5#########6#########7#########8
+
+_frag_dotted_ids = sorted(str(i) for i in FRAG_LIBRARY_IDS if "." in str(i))
+if _frag_dotted_ids:
+    raise ValueError(f"library ids contain a dot, which the output file names do not allow: {_frag_dotted_ids}")
+
+wildcard_constraints:
+    library_id = r"[^.]+",
+
 #+end_src
 
 *** Read processing
@@ -4221,11 +4232,20 @@ class SampleTable:
     def __init__(self, tsv_path, selected_ids):
         df = pd.read_csv(tsv_path, sep="\t")
 
+        absent = [c for c in ("r1_basename", "r2_basename", "library_id") if c not in df.columns]
+        if absent:
+            raise ValueError(f"sample sheet {tsv_path} lacks the column(s) {absent}")
+
         missing = sorted(set(selected_ids) - set(df["library_id"]))
         if missing:
             raise ValueError(f"library_id values not found in TSV: {missing}")
 
         df = df[df["library_id"].isin(selected_ids)].copy()
+
+        # One row per library: with two rows, the read maps below would keep the last.
+        repeated = sorted(df.loc[df["library_id"].duplicated(), "library_id"].unique())
+        if repeated:
+            raise ValueError(f"sample sheet {tsv_path} lists a library_id on more than one row: {repeated}")
         self.df = df
 
     @property
@@ -4445,7 +4465,7 @@ Known-answer tests for the end-motif scripts, run with =python -m pytest -q test
 #+begin_src python :tangle ./tests/unit/conftest.py :mkdirp yes
 """pytest setup: put scripts/ on sys.path so tests can import frag's Python scripts.
 
-Tests that need samtools, bedtools or Rscript skip when those are not on PATH. With
+Tests that need samtools, bedtools, Rscript or snakemake skip when those are not on PATH. With
 FRAG_REQUIRE_TOOLS=1 (set in CI) a missing tool stops the run instead, so a
 broken environment cannot pass by skipping.
 """
@@ -4459,7 +4479,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-REQUIRED_TOOLS = ("samtools", "bedtools", "Rscript")
+REQUIRED_TOOLS = ("samtools", "bedtools", "Rscript", "snakemake")
 
 
 def pytest_configure(config):
@@ -4887,6 +4907,120 @@ def test_r_scripts_source_helpers_from_their_own_directory():
         if 'source("scripts/' in p.read_text()
     ]
     assert bad == []
+#+end_src
+
+The sample sheet tests dry-run the fixture wrapper on a sample sheet that lacks a column and on a sample sheet that lists a library on two rows, and assert that each run stops with a message naming the column or the library. They also dry-run a wrapper written in the test from the preamble list of [[file:workflows/frag.smk][=workflows/frag.smk=]], which includes the module from another directory. The run with a library ID that has a dot stops with a message naming the ID, and the run with IDs that have no dot passes.
+
+#+begin_src python :tangle ./tests/unit/test_sample_sheet.py :mkdirp yes
+"""The sample sheet and the library ids are checked when a run starts:
+workflows/test.smk stops on a sample sheet that lacks a column or lists a
+library on two rows, and workflows/frag.smk stops on a library id with a dot."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SHEET = (REPO / "config" / "samples_test.tsv").read_text().splitlines(keepends=True)
+
+pytestmark = pytest.mark.skipif(
+    not shutil.which("snakemake"), reason="snakemake must be on PATH"
+)
+
+
+def dry_run_fixture(tmp_path, sheet_lines):
+    """Dry-run the fixture wrapper from the repository root on a sample sheet."""
+    sheet = tmp_path / "samples.tsv"
+    sheet.write_text("".join(sheet_lines))
+    return subprocess.run(
+        [
+            "snakemake", "-n",
+            "-s", "workflows/test.smk",
+            "--configfile", "config/test.yaml",
+            "--config", f"sample-tsv-path={sheet}",
+        ],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_committed_sample_sheet_passes(tmp_path):
+    res = dry_run_fixture(tmp_path, SHEET)
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_sample_sheet_without_a_read_column_stops_the_run(tmp_path):
+    no_r2 = []
+    for line in SHEET:
+        r1, _, library_id, cohort = line.rstrip("\n").split("\t")
+        no_r2.append(f"{r1}\t{library_id}\t{cohort}\n")
+    res = dry_run_fixture(tmp_path, no_r2)
+    assert res.returncode != 0
+    assert "lacks the column(s) ['r2_basename']" in res.stdout + res.stderr
+
+
+def test_library_on_two_rows_stops_the_run(tmp_path):
+    # lib001 a second time, with the reads of lib003.
+    second = SHEET[3].replace("lib003", "lib001")
+    res = dry_run_fixture(tmp_path, SHEET + [second])
+    assert res.returncode != 0
+    assert "library_id on more than one row: ['lib001']" in res.stdout + res.stderr
+
+
+# A wrapper that defines the names listed in the preamble of workflows/frag.smk
+# and includes the module from another directory.
+WRAPPER = """
+R_FRAG = {repo!r}
+D_FRAG = {out!r}
+D_LOGS = {out!r} + "/logs"
+D_BENCHMARK = {out!r} + "/benchmark"
+CONDA_FRAG = {repo!r} + "/envs/frag-conda-env.yaml"
+FRAG_LIBRARY_IDS = {ids!r}
+FRAG_HEALTHY_LIBRARIES = {ids!r}
+FRAG_REF_INPUTS = {{"chrT": {out!r} + "/chrT.fa"}}
+FRAG_FASTP_EXTRA = ""
+FRAG_DELFI_BINS = {out!r} + "/bins.tsv"
+FRAG_BLKLIST = {out!r} + "/blacklist.bed"
+FRAG_CYTOBAND = {out!r} + "/cytoBand.txt"
+FRAG_END_MOTIF_MAX_ENDS = 0
+FRAG_END_MOTIF_SEED = 42
+FRAG_LENGTH_HIST_START = 30
+FRAG_LENGTH_HIST_END = 700
+FRAG_FPROFILES_K = 6
+
+rule all:
+    input: []
+
+include: {repo!r} + "/workflows/frag.smk"
+"""
+
+
+def dry_run_module(tmp_path, ids):
+    snakefile = tmp_path / "Snakefile"
+    snakefile.write_text(
+        WRAPPER.format(repo=str(REPO), out=str(tmp_path / "out"), ids=ids)
+    )
+    return subprocess.run(
+        ["snakemake", "-n", "-s", str(snakefile)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_module_includes_with_library_ids_that_have_no_dot(tmp_path):
+    res = dry_run_module(tmp_path, ["libA", "lib_B-2"])
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_library_id_with_a_dot_stops_the_run(tmp_path):
+    res = dry_run_module(tmp_path, ["libA", "lib.B"])
+    assert res.returncode != 0
+    assert "library ids contain a dot" in res.stdout + res.stderr
+    assert "['lib.B']" in res.stdout + res.stderr
 #+end_src
 
 The read-regions test gives =scripts/frag_read_regions.sh= a two-contig index (=chr1=, =chrX=) and a blacklist with one =chr1= interval and one =chrX= interval, and asserts the output is exactly =chr1= minus that interval: =chrX= is not an autosome, and only the blacklisted bases are removed.
@@ -5880,11 +6014,20 @@ class SampleTable:
     def __init__(self, tsv_path, selected_ids):
         df = pd.read_csv(tsv_path, sep="\t")
 
+        absent = [c for c in ("r1_basename", "r2_basename", "library_id") if c not in df.columns]
+        if absent:
+            raise ValueError(f"sample sheet {tsv_path} lacks the column(s) {absent}")
+
         missing = sorted(set(selected_ids) - set(df["library_id"]))
         if missing:
             raise ValueError(f"library_id values not found in TSV: {missing}")
 
         df = df[df["library_id"].isin(selected_ids)].copy()
+
+        # One row per library: with two rows, the read maps below would keep the last.
+        repeated = sorted(df.loc[df["library_id"].duplicated(), "library_id"].unique())
+        if repeated:
+            raise ValueError(f"sample sheet {tsv_path} lists a library_id on more than one row: {repeated}")
         self.df = df
 
     @property

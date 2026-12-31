@@ -88,11 +88,20 @@ class SampleTable:
     def __init__(self, tsv_path, selected_ids):
         df = pd.read_csv(tsv_path, sep="\t")
 
+        absent = [c for c in ("r1_basename", "r2_basename", "library_id") if c not in df.columns]
+        if absent:
+            raise ValueError(f"sample sheet {tsv_path} lacks the column(s) {absent}")
+
         missing = sorted(set(selected_ids) - set(df["library_id"]))
         if missing:
             raise ValueError(f"library_id values not found in TSV: {missing}")
 
         df = df[df["library_id"].isin(selected_ids)].copy()
+
+        # One row per library: with two rows, the read maps below would keep the last.
+        repeated = sorted(df.loc[df["library_id"].duplicated(), "library_id"].unique())
+        if repeated:
+            raise ValueError(f"sample sheet {tsv_path} lists a library_id on more than one row: {repeated}")
         self.df = df
 
     @property

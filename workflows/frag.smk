@@ -31,9 +31,18 @@
 # - give CONDA_FRAG as an absolute path or a path relative to this file's
 #   directory (workflows/), which is how Snakemake resolves conda: paths;
 # - use reference names without dots (the {ref_name} wildcard is matched
-#   inside dotted file names).
+#   inside dotted file names);
+# - use library ids without dots (the {library_id} wildcard is matched the
+#   same way; an id with a dot stops the run when this file is included).
 #
 #########1#########2#########3#########4#########5#########6#########7#########8
+
+_frag_dotted_ids = sorted(str(i) for i in FRAG_LIBRARY_IDS if "." in str(i))
+if _frag_dotted_ids:
+    raise ValueError(f"library ids contain a dot, which the output file names do not allow: {_frag_dotted_ids}")
+
+wildcard_constraints:
+    library_id = r"[^.]+",
 rule frag_fastp:
     message:
         "Fragmentomics fastp FASTQ processing"
