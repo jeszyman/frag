@@ -33,12 +33,9 @@ output_pdf <- args[2]
 # SECTION: FIGURE THEME
 # =============================================================================
 
-schema_path <- path.expand("~/repos/science/R/figure_schema.R")
-if (file.exists(schema_path)) {
-  source(schema_path)
-} else {
-  PLOT_DPI <- 300; PLOT_W <- 6; PLOT_H <- 4.5; BASE_SIZE <- 18
-}
+# The sizes and the theme are written out here, so the PDF does not depend on
+# a file outside the repository.
+BASE_SIZE <- 18
 theme_scifig <- function(base_size = BASE_SIZE) {
   fam <- if ("Arial" %in% names(grDevices::pdfFonts())) "Arial" else "Helvetica"
   theme_bw(base_size = base_size) +

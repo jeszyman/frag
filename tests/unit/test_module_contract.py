@@ -87,3 +87,15 @@ def test_r_scripts_source_helpers_from_their_own_directory():
         if 'source("scripts/' in p.read_text()
     ]
     assert bad == []
+
+
+def test_scripts_read_no_file_under_the_home_directory():
+    # A script that loads a file from the home directory gives different
+    # output on a machine that has the file and on one that does not.
+    home = re.compile(r'path\.expand\(|"~/|\$HOME|Sys\.getenv\("HOME"\)|expanduser')
+    bad = [
+        p.name
+        for p in sorted((REPO / "scripts").iterdir())
+        if p.is_file() and home.search(p.read_text())
+    ]
+    assert bad == []

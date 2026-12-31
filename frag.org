@@ -124,6 +124,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] The three plot scripts carry their figure sizes and theme and no longer load =~/repos/science/R/figure_schema.R= when that file exists, so a machine with the file and a machine without it draw the same PDFs. The three fixture PDFs are the same, pixel for pixel, as those drawn with the file. Verified: 64 unit tests pass; fixture run completes; pins ok.
   - [2026-12-31 Thu] Each of the 25 rules that run a script lists the script among its inputs, with the shared check helper the script loads, so a changed script reruns its rule and the rules after it. A script named only in =shell:= was not seen by Snakemake, and a run in an existing output folder kept the outputs of the old script. The first run with this version in an existing output folder reruns the rules that run a script (35 of the fixture's 40 steps). The outputs are unchanged. Verified: 63 unit tests pass; fixture run completes; pins ok; on the fixture a touched script reruns no step and a changed fragment BED script reruns 23 steps.
   - [2026-12-31 Thu] A run stops at startup on a sample sheet that lacks the =r1_basename=, =r2_basename=, or =library_id= column, on a selected library listed on two rows, and on a library ID with a dot. The wrapper checks the columns and the rows, and the module checks the IDs and constrains the =library_id= wildcard to names without a dot. A library ID with a dot was cut at the dot by the count merge and the length frequency matrix and kept whole by the other steps, and of two rows for one library the reads of the later row were used. The outputs of a valid sample sheet are unchanged. Verified: 62 unit tests pass; fixture run completes; pins ok.
   - [2026-12-31 Thu] The count merge reads the count files of the libraries in the run, which the rule passes to the script by name. A count file left in the counts folder by an earlier run with other libraries no longer enters the count table. The outputs are unchanged where the folder holds no such file. Verified: 57 unit tests pass; fixture run completes; pins ok; with a count file of a third library placed in the fixture's counts folder, the count table is byte-identical to the pinned table.
@@ -3142,12 +3143,9 @@ samples_tsv <- if (length(args) >= 3) args[3] else NULL
 # SECTION: FIGURE THEME
 # =============================================================================
 
-schema_path <- path.expand("~/repos/science/R/figure_schema.R")
-if (file.exists(schema_path)) {
-  source(schema_path)
-} else {
-  PLOT_DPI <- 300; PLOT_W <- 6; PLOT_H <- 4.5; BASE_SIZE <- 18
-}
+# The sizes and the theme are written out here, so the PDF does not depend on
+# a file outside the repository.
+PLOT_W <- 6; PLOT_H <- 4.5; BASE_SIZE <- 18
 theme_scifig <- function(base_size = BASE_SIZE) {
   fam <- if ("Arial" %in% names(grDevices::pdfFonts())) "Arial" else "Helvetica"
   theme_bw(base_size = base_size) +
@@ -3286,12 +3284,9 @@ output_pdf <- args[2]
 # SECTION: FIGURE THEME
 # =============================================================================
 
-schema_path <- path.expand("~/repos/science/R/figure_schema.R")
-if (file.exists(schema_path)) {
-  source(schema_path)
-} else {
-  PLOT_DPI <- 300; PLOT_W <- 6; PLOT_H <- 4.5; BASE_SIZE <- 18
-}
+# The sizes and the theme are written out here, so the PDF does not depend on
+# a file outside the repository.
+BASE_SIZE <- 18
 theme_scifig <- function(base_size = BASE_SIZE) {
   fam <- if ("Arial" %in% names(grDevices::pdfFonts())) "Arial" else "Helvetica"
   theme_bw(base_size = base_size) +
@@ -3439,12 +3434,9 @@ output_pdf <- args[2]
 # SECTION: FIGURE THEME
 # =============================================================================
 
-schema_path <- path.expand("~/repos/science/R/figure_schema.R")
-if (file.exists(schema_path)) {
-  source(schema_path)
-} else {
-  PLOT_DPI <- 300; PLOT_W <- 6; PLOT_H <- 4.5; BASE_SIZE <- 18
-}
+# The sizes and the theme are written out here, so the PDF does not depend on
+# a file outside the repository.
+BASE_SIZE <- 18
 theme_scifig <- function(base_size = BASE_SIZE) {
   fam <- if ("Arial" %in% names(grDevices::pdfFonts())) "Arial" else "Helvetica"
   theme_bw(base_size = base_size) +
@@ -4989,6 +4981,18 @@ def test_r_scripts_source_helpers_from_their_own_directory():
         p.name
         for p in (REPO / "scripts").glob("*.R")
         if 'source("scripts/' in p.read_text()
+    ]
+    assert bad == []
+
+
+def test_scripts_read_no_file_under_the_home_directory():
+    # A script that loads a file from the home directory gives different
+    # output on a machine that has the file and on one that does not.
+    home = re.compile(r'path\.expand\(|"~/|\$HOME|Sys\.getenv\("HOME"\)|expanduser')
+    bad = [
+        p.name
+        for p in sorted((REPO / "scripts").iterdir())
+        if p.is_file() and home.search(p.read_text())
     ]
     assert bad == []
 #+end_src
