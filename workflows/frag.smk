@@ -132,6 +132,7 @@ rule frag_align:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/bwa_mem_markdup_stream.sh",
         r1  = f"{D_FRAG}/fastqs/{{library_id}}.processed_R1.fastq.gz",
         r2  = f"{D_FRAG}/fastqs/{{library_id}}.processed_R2.fastq.gz",
         ref = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa",
@@ -151,7 +152,7 @@ rule frag_align:
         exec &>> "{log.cmd}"
         echo "[bwa mem] $(date) lib={wildcards.library_id} ref={wildcards.ref_name} threads={threads}"
 
-        bash {R_FRAG}/scripts/bwa_mem_markdup_stream.sh \
+        bash {input.script} \
           "{input.ref}" "{input.r1}" "{input.r2}" \
           "{output.bam}" {threads}
         """
@@ -161,6 +162,7 @@ rule frag_check_ids:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/check_ids.sh",
         fasta    = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa",
         regions  = FRAG_DELFI_BINS,
         blklist  = FRAG_BLKLIST,
@@ -182,7 +184,7 @@ rule frag_check_ids:
         exec &>> "{log.cmd}"
         echo "[check_ids] $(date) ref={wildcards.ref_name}"
 
-        bash {R_FRAG}/scripts/check_ids.sh \
+        bash {input.script} \
           "{input.fasta}" "{input.regions}" "{input.blklist}" "{input.cytoband}" \
           "{output.sentinel}" {input.bams}
         """
@@ -192,6 +194,7 @@ rule frag_read_regions:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_read_regions.sh",
         fai     = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa.fai",
         blklist = FRAG_BLKLIST,
         ids_ok  = f"{D_FRAG}/ref/{{ref_name}}.ids_verified.ok",
@@ -210,7 +213,7 @@ rule frag_read_regions:
         exec &>> "{log.cmd}"
         echo "[read_regions] $(date) ref={wildcards.ref_name}"
 
-        bash {R_FRAG}/scripts/frag_read_regions.sh \
+        bash {input.script} \
           "{input.fai}" "{input.blklist}" "{output.bed}"
         """
 rule frag_filter_alignments:
@@ -219,6 +222,7 @@ rule frag_filter_alignments:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/filter_alignments.sh",
         bam       = f"{D_FRAG}/bams/{{library_id}}.bwa.{{ref_name}}.coorsort.bam",
         keep_bed  = f"{D_FRAG}/ref/{{ref_name}}.read_regions.bed",
         ids_ok    = f"{D_FRAG}/ref/{{ref_name}}.ids_verified.ok",
@@ -237,7 +241,7 @@ rule frag_filter_alignments:
         exec &>> "{log.cmd}"
         echo "[filter] $(date) lib={wildcards.library_id} ref={wildcards.ref_name} threads={threads}"
 
-        bash {R_FRAG}/scripts/filter_alignments.sh \
+        bash {input.script} \
           "{input.bam}" "{input.keep_bed}" {threads} "{output.bam}"
         """
 rule frag_bam_to_frag_bed:
@@ -246,6 +250,7 @@ rule frag_bam_to_frag_bed:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/bam_to_frag_bed.sh",
         bam   = f"{D_FRAG}/bams/{{library_id}}.bwa.{{ref_name}}.filt.bam",
         fasta = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa",
     log:
@@ -263,7 +268,7 @@ rule frag_bam_to_frag_bed:
         exec &>> "{log.cmd}"
         echo "[bam2bed] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
 
-        bash {R_FRAG}/scripts/bam_to_frag_bed.sh \
+        bash {input.script} \
           "{input.bam}" "{input.fasta}" "{output.bed}"
         """
 rule frag_delfi_bins:
@@ -272,6 +277,7 @@ rule frag_delfi_bins:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_delfi_bins.sh",
         bins   = FRAG_DELFI_BINS,
         fai    = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa.fai",
         ids_ok = f"{D_FRAG}/ref/{{ref_name}}.ids_verified.ok",
@@ -290,7 +296,7 @@ rule frag_delfi_bins:
         exec &>> "{log.cmd}"
         echo "[delfi_bins] $(date) ref={wildcards.ref_name}"
 
-        bash {R_FRAG}/scripts/frag_delfi_bins.sh \
+        bash {input.script} \
           "{input.bins}" "{input.fai}" "{output.bed}"
         """
 rule frag_gc_distro:
@@ -299,6 +305,8 @@ rule frag_gc_distro:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/gc_distro.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.frag.bed",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_gc_distro.log",
@@ -315,7 +323,7 @@ rule frag_gc_distro:
         exec &>> "{log.cmd}"
         echo "[gc_distro] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
 
-        Rscript {R_FRAG}/scripts/gc_distro.R \
+        Rscript {input.script} \
           "{input.bed}" "{output.csv}"
         """
 rule frag_healthy_gc:
@@ -324,6 +332,8 @@ rule frag_healthy_gc:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/make_healthy_gc_summary.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         csvs = lambda wc: expand(
             f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.gc_distro.csv",
             library_id=FRAG_HEALTHY_LIBRARIES,
@@ -344,7 +354,7 @@ rule frag_healthy_gc:
         exec &>> "{log.cmd}"
         echo "[healthy_gc] $(date) ref={wildcards.ref_name}"
 
-        Rscript {R_FRAG}/scripts/make_healthy_gc_summary.R \
+        Rscript {input.script} \
           "{input.csvs}" "{output.rds}"
         """
 rule frag_gc_sample:
@@ -353,6 +363,8 @@ rule frag_gc_sample:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/sample_frags_by_gc.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         frag_bed    = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.frag.bed",
         healthy_med = f"{D_FRAG}/frags/{{ref_name}}.healthy_med.rds",
     log:
@@ -370,7 +382,7 @@ rule frag_gc_sample:
         exec &>> "{log.cmd}"
         echo "[gc_sample] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
 
-        Rscript {R_FRAG}/scripts/sample_frags_by_gc.R \
+        Rscript {input.script} \
           "{input.healthy_med}" "{input.frag_bed}" "{output.bed}"
         """
 rule frag_window_sum:
@@ -379,6 +391,7 @@ rule frag_window_sum:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_window_sum.sh",
         bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.sampled_frag.bed",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_window_sum.log",
@@ -396,7 +409,7 @@ rule frag_window_sum:
         exec &>> "{log.cmd}"
         echo "[window_sum] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
 
-        bash {R_FRAG}/scripts/frag_window_sum.sh \
+        bash {input.script} \
           "{input.bed}" "{output.short}" "{output.long}"
         """
 rule frag_window_count:
@@ -405,6 +418,7 @@ rule frag_window_count:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_window_int.sh",
         short  = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.norm_short.bed",
         long   = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.norm_long.bed",
         matbed = f"{D_FRAG}/ref/{{ref_name}}.delfi_bins.bed",
@@ -424,9 +438,9 @@ rule frag_window_count:
         exec &>> "{log.cmd}"
         echo "[window_count] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
 
-        bash {R_FRAG}/scripts/frag_window_int.sh \
+        bash {input.script} \
           "{input.short}" "{input.matbed}" "{output.short}"
-        bash {R_FRAG}/scripts/frag_window_int.sh \
+        bash {input.script} \
           "{input.long}" "{input.matbed}" "{output.long}"
         """
 rule frag_count_merge:
@@ -435,6 +449,7 @@ rule frag_count_merge:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/count_merge.sh",
         counts = lambda wc: expand(
             f"{D_FRAG}/counts/{{library_id}}.{{ref_name}}.cnt_{{length}}.tmp",
             library_id=FRAG_LIBRARY_IDS,
@@ -456,7 +471,7 @@ rule frag_count_merge:
         exec &>> "{log.cmd}"
         echo "[count_merge] $(date) ref={wildcards.ref_name}"
 
-        bash {R_FRAG}/scripts/count_merge.sh \
+        bash {input.script} \
           "{output.tsv}" {input.counts:q}
         """
 rule frag_ratio_normalize:
@@ -465,6 +480,8 @@ rule frag_ratio_normalize:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/make_ratios.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         tsv = f"{D_FRAG}/frags/{{ref_name}}.frag_counts.tsv",
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_frag_ratio_normalize.log",
@@ -481,7 +498,7 @@ rule frag_ratio_normalize:
         exec &>> "{log.cmd}"
         echo "[ratios] $(date) ref={wildcards.ref_name}"
 
-        Rscript {R_FRAG}/scripts/make_ratios.R \
+        Rscript {input.script} \
           "{input.tsv}" "{output.tsv}"
         """
 rule frag_end_motifs:
@@ -490,6 +507,7 @@ rule frag_end_motifs:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_end_motifs.sh",
         bam   = f"{D_FRAG}/bams/{{library_id}}.bwa.{{ref_name}}.filt.bam",
         fasta = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa",
     log:
@@ -510,7 +528,7 @@ rule frag_end_motifs:
         exec &>> "{log.cmd}"
         echo "[end_motifs] $(date) lib={wildcards.library_id} ref={wildcards.ref_name} max_ends={params.max_ends}"
 
-        bash {R_FRAG}/scripts/frag_end_motifs.sh \
+        bash {input.script} \
           "{input.bam}" "{input.fasta}" "{output.tsv}" \
           {threads} {params.max_ends} {params.seed}
         """
@@ -520,6 +538,8 @@ rule frag_motif_matrix:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_motif_matrix.py",
+        checks = f"{R_FRAG}/scripts/frag_checks.py",
         counts = lambda wc: expand(
             f"{D_FRAG}/motifs/{{library_id}}.{{ref_name}}.motif_counts.tsv",
             library_id=FRAG_LIBRARY_IDS,
@@ -544,7 +564,7 @@ rule frag_motif_matrix:
         exec &>> "{log.cmd}"
         echo "[motif_matrix] $(date) ref={wildcards.ref_name}"
 
-        python3 {R_FRAG}/scripts/frag_motif_matrix.py \
+        python3 {input.script} \
           "{output.counts}" "{output.tsv}" {input.counts}
         """
 rule frag_length_hist:
@@ -553,6 +573,8 @@ rule frag_length_hist:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_length_hist.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         bed = f"{D_FRAG}/frags/{{library_id}}.{{ref_name}}.frag.bed",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_frag_length_hist.log",
@@ -573,7 +595,7 @@ rule frag_length_hist:
         echo "[length_hist] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
 
         mkdir -p "$(dirname {output.tsv})"
-        Rscript {R_FRAG}/scripts/frag_length_hist.R \
+        Rscript {input.script} \
           "{input.bed}" "{output.tsv}" {params.start_bp} {params.end_bp}
         """
 rule frag_length_freq_matrix:
@@ -582,6 +604,8 @@ rule frag_length_freq_matrix:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_length_freq_matrix.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         hists = lambda wc: expand(
             f"{D_FRAG}/histograms/{{library_id}}.{{ref_name}}.length_hist.tsv",
             library_id=FRAG_LIBRARY_IDS,
@@ -604,7 +628,7 @@ rule frag_length_freq_matrix:
         echo "[freq_matrix] $(date) ref={wildcards.ref_name}"
 
         mkdir -p "$(dirname {output.counts})"
-        Rscript {R_FRAG}/scripts/frag_length_freq_matrix.R \
+        Rscript {input.script} \
           "{input.hists}" "{output.counts}" "{output.freqs}"
         """
 rule frag_arm_zscores:
@@ -613,6 +637,8 @@ rule frag_arm_zscores:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/delfi_arm_zscores.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         counts   = f"{D_FRAG}/frags/{{ref_name}}.frag_counts.tsv",
         cytoband = FRAG_CYTOBAND,
     log:
@@ -637,7 +663,7 @@ rule frag_arm_zscores:
         healthy_file=$(mktemp)
         for lib in {params.healthy_libs}; do echo "$lib" >> "$healthy_file"; done
 
-        Rscript {R_FRAG}/scripts/delfi_arm_zscores.R \
+        Rscript {input.script} \
           "{input.counts}" "{input.cytoband}" "$healthy_file" "{output.csv}"
 
         rm -f "$healthy_file"
@@ -648,6 +674,8 @@ rule frag_ratio_row_normalize:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/ratio_row_normalize.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         tsv = f"{D_FRAG}/frags/{{ref_name}}.ratios.tsv",
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_frag_ratio_row_normalize.log",
@@ -665,7 +693,7 @@ rule frag_ratio_row_normalize:
         echo "[ratio_row_norm] $(date) ref={wildcards.ref_name}"
 
         mkdir -p "$(dirname {output.csv})"
-        Rscript {R_FRAG}/scripts/ratio_row_normalize.R \
+        Rscript {input.script} \
           "{input.tsv}" "{output.csv}"
         """
 rule frag_plot_length_overlay:
@@ -674,6 +702,8 @@ rule frag_plot_length_overlay:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/plot_frag_length_overlay.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         freq = f"{D_FRAG}/histograms/{{ref_name}}.freq_histogram.csv",
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_frag_plot_length_overlay.log",
@@ -691,7 +721,7 @@ rule frag_plot_length_overlay:
         echo "[plot_length_overlay] $(date) ref={wildcards.ref_name}"
 
         mkdir -p "$(dirname {output.pdf})"
-        Rscript {R_FRAG}/scripts/plot_frag_length_overlay.R \
+        Rscript {input.script} \
           "{input.freq}" "{output.pdf}"
         """
 rule frag_plot_ratio_profile:
@@ -700,6 +730,8 @@ rule frag_plot_ratio_profile:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/plot_ratio_profile.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         tsv = f"{D_FRAG}/frags/{{ref_name}}.ratios.tsv",
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_frag_plot_ratio_profile.log",
@@ -717,7 +749,7 @@ rule frag_plot_ratio_profile:
         echo "[plot_ratio_profile] $(date) ref={wildcards.ref_name}"
 
         mkdir -p "$(dirname {output.pdf})"
-        Rscript {R_FRAG}/scripts/plot_ratio_profile.R \
+        Rscript {input.script} \
           "{input.tsv}" "{output.pdf}"
         """
 rule frag_plot_arm_zscore_heatmap:
@@ -726,6 +758,8 @@ rule frag_plot_arm_zscore_heatmap:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/plot_arm_zscore_heatmap.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         csv = f"{D_FRAG}/features/{{ref_name}}.arm_zscores.csv",
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_frag_plot_arm_zscore_heatmap.log",
@@ -743,7 +777,7 @@ rule frag_plot_arm_zscore_heatmap:
         echo "[plot_arm_zscore_heatmap] $(date) ref={wildcards.ref_name}"
 
         mkdir -p "$(dirname {output.pdf})"
-        Rscript {R_FRAG}/scripts/plot_arm_zscore_heatmap.R \
+        Rscript {input.script} \
           "{input.csv}" "{output.pdf}"
         """
 rule frag_nmf_length_features:
@@ -752,6 +786,8 @@ rule frag_nmf_length_features:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_nmf_length_features.py",
+        checks = f"{R_FRAG}/scripts/frag_checks.py",
         freq = f"{D_FRAG}/histograms/{{ref_name}}.freq_histogram.csv",
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_nmf_{{n_components}}_frag_nmf_length_features.log",
@@ -770,7 +806,7 @@ rule frag_nmf_length_features:
         echo "[nmf_length] $(date) ref={wildcards.ref_name} k={wildcards.n_components}"
 
         mkdir -p "$(dirname {output.w})"
-        python3 {R_FRAG}/scripts/frag_nmf_length_features.py \
+        python3 {input.script} \
           "{input.freq}" {wildcards.n_components} "{output.w}" "{output.h}"
         """
 rule frag_motif_diversity:
@@ -779,6 +815,8 @@ rule frag_motif_diversity:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_motif_diversity.R",
+        checks = f"{R_FRAG}/scripts/frag_checks.R",
         tsv = f"{D_FRAG}/motifs/{{ref_name}}.all_motifs.tsv",
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_frag_motif_diversity.log",
@@ -796,7 +834,7 @@ rule frag_motif_diversity:
         echo "[motif_diversity] $(date) ref={wildcards.ref_name}"
 
         mkdir -p "$(dirname {output.csv})"
-        Rscript {R_FRAG}/scripts/frag_motif_diversity.R \
+        Rscript {input.script} \
           "{input.tsv}" "{output.csv}"
         """
 rule frag_fprofiles:
@@ -805,6 +843,8 @@ rule frag_fprofiles:
     conda:
         CONDA_FRAG
     input:
+        script = f"{R_FRAG}/scripts/frag_fprofiles.py",
+        checks = f"{R_FRAG}/scripts/frag_checks.py",
         tsv = f"{D_FRAG}/motifs/{{ref_name}}.all_motifs.tsv",
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_frag_fprofiles.log",
@@ -825,6 +865,6 @@ rule frag_fprofiles:
         echo "[fprofiles] $(date) ref={wildcards.ref_name} k={params.n_components}"
 
         mkdir -p "$(dirname {output.fprof})"
-        python3 {R_FRAG}/scripts/frag_fprofiles.py \
+        python3 {input.script} \
           "{input.tsv}" {params.n_components} "{output.fprof}" "{output.motif_per_fprof}"
         """

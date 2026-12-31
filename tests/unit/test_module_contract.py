@@ -27,10 +27,57 @@ def test_preamble_lists_no_unused_variable():
     assert sorted(LISTED - used) == []
 
 
-def test_scripts_run_through_repo_root():
-    calls = re.findall(r"\b(?:bash|Rscript|python3?)\s+(\S*scripts/\S+)", BODY)
-    assert calls, "no script calls found"
-    assert [c for c in calls if not c.startswith("{R_FRAG}/scripts/")] == []
+RULES = re.split(r"(?m)^(?=rule )", BODY)[1:]
+CALL = re.compile(r"\b(?:bash|Rscript|python3?)\s+(\S+)")
+SCRIPT_INPUT = re.compile(
+    r'^        script = f"\{R_FRAG\}/scripts/(\S+)",$', flags=re.M
+)
+
+
+def rule_name(rule):
+    return rule.split(":", 1)[0].removeprefix("rule ").strip()
+
+
+def input_block(rule):
+    found = re.search(r"(?ms)^    input:\n(.*?)^    [a-z_]+:\n", rule)
+    return found.group(1) if found else ""
+
+
+def test_each_script_is_an_input_of_the_rule_that_runs_it():
+    # Snakemake does not see a script that is named only in shell:, so a
+    # changed script would leave the rule's outputs in place. The input is a
+    # path under the repository root R_FRAG, so the module also works when it
+    # is included from another directory.
+    n_calls = 0
+    bad = []
+    for rule in RULES:
+        calls = CALL.findall(rule)
+        if not calls:
+            continue
+        n_calls += len(calls)
+        declared = SCRIPT_INPUT.findall(input_block(rule))
+        if (
+            set(calls) != {"{input.script}"}
+            or len(declared) != 1
+            or not (REPO / "scripts" / declared[0]).is_file()
+        ):
+            bad.append(rule_name(rule))
+    assert n_calls >= 25, "script calls not found"
+    assert bad == []
+
+
+def test_a_shared_helper_is_an_input_beside_the_script_that_loads_it():
+    bad = []
+    for rule in RULES:
+        for script in SCRIPT_INPUT.findall(input_block(rule)):
+            if "frag_checks" not in (REPO / "scripts" / script).read_text():
+                continue
+            helper = "frag_checks.R" if script.endswith(".R") else "frag_checks.py"
+            if f'        checks = f"{{R_FRAG}}/scripts/{helper}",' not in input_block(
+                rule
+            ):
+                bad.append(rule_name(rule))
+    assert bad == []
 
 
 def test_r_scripts_source_helpers_from_their_own_directory():
