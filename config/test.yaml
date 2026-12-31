@@ -35,3 +35,4 @@ nmf:
 
 fprofiles:
   n_components: 6
+  founder_tsv: tests/full/inputs/constructed_fprofiles.tsv   # three made-up profiles, not the published table

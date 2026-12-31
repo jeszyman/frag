@@ -29,6 +29,7 @@ bac779b0d47229202782c708dce4318b  histograms/lib001.chr22.length_hist.tsv
 49cf3d09a6f873d56bc011a25bfb9f22  histograms/lib002.chr22.length_hist.tsv
 141a193a4d131e65437c7f02a5d95969  histograms/lib003.chr22.length_hist.tsv
 fedf7b8da433784ff66a309a4581c578  motifs/chr22.all_motifs.tsv
+cee588a44731eb9cd96de05ba21ba3c4  motifs/chr22.expected_motifs.tsv
 5daee82096257ed2d93bc36be1c06844  motifs/chr22.motif_counts.tsv
 b87b07ec023a94c9bc629e1ed16d6f71  motifs/lib001.chr22.motif_counts.tsv
 e4805030598314c1430b67fa226673c6  motifs/lib002.chr22.motif_counts.tsv

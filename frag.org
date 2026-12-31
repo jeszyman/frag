@@ -79,7 +79,7 @@ Fragmentomics pipeline for cell-free DNA whole-genome sequencing analysis. Extra
 | [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]]                      | the one pinned conda environment (Snakemake and every tool)                                       |
 | [[file:scripts][=scripts/=]]                                      | per-step R, Python and shell scripts called by the rules                                          |
 | [[file:resources/data/delfi_bins_hg38.tsv][=resources/data/delfi_bins_hg38.tsv=]]            | DELFI 5 Mb bins on hg38, built by [[file:tools/make_delfi_bins.py][=tools/make_delfi_bins.py=]]                                      |
-| [[file:tools][=tools/=]]                                        | fixture fetch, pinned-output check, DELFI bin builder, end-motif summary, org update              |
+| [[file:tools][=tools/=]]                                        | fixture fetch, pinned-output check, DELFI bin builder, F-profile table download, end-motif summary, org update |
 | [[file:tests/unit][=tests/unit/=]]                                   | known-answer and contract tests (pytest)                                                          |
 | [[file:tests/expected_outputs.md5][=tests/expected_outputs.md5=]], [[file:tests/expected][=tests/expected/=]] | pinned fixture outputs                                                                            |
 | [[file:resources/figures/frag.dag.png][=resources/figures/frag.dag.png=]]                | rule graph                                                                                        |
@@ -92,6 +92,8 @@ Fragmentomics pipeline for cell-free DNA whole-genome sequencing analysis. Extra
 A run takes one YAML config passed with =--configfile=. [[file:config/common.yaml][=config/common.yaml=]] is the template for a new project (every key, with placeholder paths); [[file:config/test.yaml][=config/test.yaml=]] configures the committed chr22 fixture. [[file:config/config.schema.yaml][=config/config.schema.yaml=]] declares every key the wrappers read, and the wrapper validates the loaded config against it before building the DAG, printing every violation and every undeclared key together. The sample sheet ([[file:config/config.schema.yaml][=sample-tsv-path=]]) is a TSV with columns =r1_basename=, =r2_basename= (relative to [[file:config/config.schema.yaml][=directories.inputs=]]), =library_id= and =cohort=; [[file:config/samples.tsv][=config/samples.tsv=]] is the template and [[file:config/samples_test.tsv][=config/samples_test.tsv=]] the fixture sheet. [[file:config/config.schema.yaml][=repo-dir=]] is the frag repository root the rules run scripts from, [[file:config/config.schema.yaml][=available-concurrency=]] the concurrency budget, and [[file:config/config.schema.yaml][=frag_ref_assemblies=]] holds exactly one reference. [[file:config/config.schema.yaml][=delfi_bins=]] is the DELFI 5 Mb bin table ([[file:resources/data/delfi_bins_hg38.tsv][=resources/data/delfi_bins_hg38.tsv=]] for hg38) and =blklist= the blacklist removed from the read regions.
 
 Reads are kept on chr1 to chr22 outside blacklisted bases, with MAPQ ≥ 30, and without duplicates (marked at alignment), secondary or supplementary alignments. End motifs are the 4 reference bases at the 5′ end of every paired, primary, mapped, non-duplicate read with MAPQ ≥ 30, strand-aware (see [[file:frag.org::*End motifs][End motifs]] in [[file:frag.org][=frag.org=]]). [[file:config/config.schema.yaml][=end_motif.max_ends=]] caps the ends counted per library by read-name-hash subsampling, which keeps mates together and samples the whole genome; =null= (the default) counts every end. [[file:config/config.schema.yaml][=end_motif.seed=]] sets the subsample seed.
+
+The F-profile step reports two results for each library: the shares of the six F-profiles that [[https://doi.org/10.1073/pnas.2220982120][Zhou et al. (2023)]] derived from nuclease-knockout mice, which mean the same in every run, and the shares of profiles learned from the libraries of the run, which change with the libraries. The published profiles are Table S1 of the paper, which is licensed CC BY-NC-ND, so the repository does not hold them. Run =python tools/get_founder_fprofiles.py <out.tsv>= once (it needs =pdftotext=) and give the path as [[file:config/config.schema.yaml][=fprofiles.founder_tsv=]].
 
 The conda environment is [[file:envs/frag-conda-env.yaml][=envs/frag-conda-env.yaml=]] (every package pinned, Snakemake included). Run Snakemake from inside it, or from any Snakemake with =--use-conda=. The lock file [[file:envs/frag-conda-env.linux-64.lock][=envs/frag-conda-env.linux-64.lock=]] lists the build of each package that the environment resolves to on 64-bit Linux, and =conda create -p <prefix> --file envs/frag-conda-env.linux-64.lock= installs the listed builds. After a change to the environment file, =conda list -p <prefix> --explicit --md5= on an environment built from it writes the new lock file.
 
@@ -112,7 +114,7 @@ frag/
 ├── envs/                   the one conda environment YAML
 ├── workflows/              frag.smk (module), test.smk (example wrapper), cfdna-test.smk (kh_01 validation)
 ├── scripts/                per-step scripts called by the rules
-├── tools/                  fixture fetch, pinned-output check, DELFI bin builder, end-motif summary, org update
+├── tools/                  fixture fetch, pinned-output check, DELFI bin builder, F-profile table download, end-motif summary, org update
 ├── resources/
 │   ├── data/               DELFI bins, blacklists, Mathios 2021 bin table
 │   └── figures/            rule graph
@@ -124,6 +126,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] The F-profile step reports the shares of the six published F-profiles (Zhou et al. 2023) in =features/ref.founder_fprofiles.tsv=, beside the profiles learned from the libraries of the run, and every F-profile number changes. Three corrections: (1) observed end-motif fractions are divided by the fraction of each 4-mer in the autosome regions that the reads come from (new rule [[file:workflows/frag.smk][=frag_expected_motifs=]]), as in the paper; (2) learned profiles are scaled to sum to 1 before the fit, so a library mixed half and half from two profiles is 50% and 50%, where it was 32% and 68%; (3) a run with fewer libraries than learned profiles says so in the log. A single library still gives one learned profile at 100%, and its published profile shares are complete. The config needs the new key [[file:config/config.schema.yaml][=fprofiles.founder_tsv=]], made by =tools/get_founder_fprofiles.py=, and a wrapper of the module defines =FRAG_FOUNDER_PROFILES=. The motif counts, fractions, and diversity scores are unchanged. Verified: 104 unit tests pass; fixture run completes; pins ok; on kh_01, a healthy library, F-profile I is 43.3% (healthy plasma in the paper: median 42.9%, range 33.2 to 48.7%, 18 samples).
   - [2026-12-31 Thu] Known-answer unit tests for the alignment filter, the contig-name check, the arm z-scores, the length-profile and end-motif decompositions, and the fragment-length and ratio plots, which had none. No script changes. One test is marked as an expected failure: a library mixed half and half from two end-motif profiles is reported as about 32% and 68%, because the percentages follow the scale of the fitted components.
   - [2026-12-31 Thu] Six corrections that change no output. The healthy GC summary and the length matrix scripts take each input file as its own argument, where the rule joined the paths into one argument that broke on a path with a space. The length histogram script stops on a range whose start is above its end. The arm z-score rule removes its temporary file when the shell exits. The arm z-score heatmap uses the scale -1 to 1 when no z-score is present, where it took -Inf as its limit. The wrappers read the required key =healthy_libraries= without a default, and their symlink rule writes a log. Verified: 79 unit tests pass; fixture run completes; pins ok.
   - [2026-12-31 Thu] The conda environment lists what the repository uses and a lock file fixes its builds. FastQC, which no rule ran, is removed. =wget= and =file=, which the test-data script and the index rule call, are added. Python, R, numpy, and dplyr are pinned at the versions the environment already resolved to, so no package of the earlier environment changes version. The lock file lists the 345 package builds on 64-bit Linux. Verified: 73 unit tests pass and the fixture run from empty outputs completes with pins ok in an environment built from the lock file.
@@ -399,7 +402,8 @@ main(){
 
 clean_inputs_dir() {
   # Remove only the files this script rebuilds; committed fixtures made
-  # elsewhere (cytoBand.chr22.txt, delfi_bins.chr22.tsv) stay.
+  # elsewhere (cytoBand.chr22.txt, delfi_bins.chr22.tsv, constructed_fprofiles.tsv)
+  # stay.
   mkdir -p "$out_dir"
   local acc
   for acc in "${RUNS[@]}"; do
@@ -822,7 +826,7 @@ A run is configured by one YAML file, checked at startup against =config/config.
 $schema: "https://json-schema.org/draft/2020-12/schema"
 title: frag wrapper configuration (workflows/test.smk, workflows/cfdna-test.smk)
 type: object
-required: [available-concurrency, repo-dir, conda, directories, sample-tsv-path, frag_ref_assemblies, delfi_bins, blklist, cytoband, healthy_libraries]
+required: [available-concurrency, repo-dir, conda, directories, sample-tsv-path, frag_ref_assemblies, delfi_bins, blklist, cytoband, healthy_libraries, fprofiles]
 properties:
   available-concurrency:
     type: integer
@@ -899,9 +903,11 @@ properties:
       n_components: {type: integer, minimum: 1}
   fprofiles:
     type: object
+    required: [founder_tsv]
     additionalProperties: false
     properties:
-      n_components: {type: integer, minimum: 1}
+      n_components: {type: integer, minimum: 1, description: number of F-profiles learned from the libraries of the run}
+      founder_tsv: {type: string, description: "motif x profile table of the published F-profiles, made by tools/get_founder_fprofiles.py"}
 #+end_src
 
 *** Config template
@@ -949,7 +955,8 @@ nmf:
   n_components: 2
 
 fprofiles:
-  n_components: 6
+  n_components: 6                          # profiles learned from the libraries of the run
+  founder_tsv: /path/to/zhou2023_fprofiles.tsv   # published profiles; python tools/get_founder_fprofiles.py <this path>
 #+end_src
 
 *** Sample sheet template
@@ -998,7 +1005,8 @@ Variables the wrapper binds before =include:= (the module reads no config):
 | =FRAG_END_MOTIF_MAX_ENDS=                      | cap on the ends counted per library (0 counts every end)                                    |
 | =FRAG_END_MOTIF_SEED=                          | end-motif subsample seed                                                                    |
 | =FRAG_LENGTH_HIST_START=, =FRAG_LENGTH_HIST_END= | fragment-length range of the histograms (bp)                                                |
-| =FRAG_FPROFILES_K=                             | number of F-profile components                                                              |
+| =FRAG_FPROFILES_K=                             | number of F-profiles learned from the libraries                                             |
+| =FRAG_FOUNDER_PROFILES=                        | motif x profile table of the published F-profiles (=tools/get_founder_fprofiles.py=)        |
 
 Rule graph: [[file:resources/figures/frag.dag.png]]
 
@@ -1020,7 +1028,10 @@ Main outputs (paths under =D_FRAG=; =lib= is a library id, =ref= the reference n
 | =motifs/lib.ref.motif_counts.tsv=                 | 256 strand-aware 5′ end 4-mer counts plus =OTHER=                               | motif matrix                |
 | =motifs/ref.motif_counts.tsv=, =ref.all_motifs.tsv= | motif x library counts and fractions                                          | motif diversity, F-profiles |
 | =features/ref.motif_diversity.csv=                | normalized Shannon entropy of the motif fractions per library                 | user                        |
-| =features/ref.fprofiles.tsv=                      | F-profile contributions per library (percent)                                 | user                        |
+| =motifs/ref.expected_motifs.tsv=                  | 4-mer counts and fractions in the read regions, both strands                  | F-profiles                  |
+| =features/ref.founder_fprofiles.tsv=              | published F-profile shares per library (percent)                              | user                        |
+| =features/ref.fprofiles.tsv=                      | learned F-profile shares per library (percent)                                | user                        |
+| =features/ref.motif_per_fprofile.tsv=             | motif fractions of each learned F-profile                                     | user                        |
 | =qc/ref.*.pdf=                                    | fragment-length overlay, ratio profile, arm z-score heatmap                   | user                        |
 
 *** Preamble
@@ -1049,7 +1060,8 @@ Main outputs (paths under =D_FRAG=; =lib= is a library id, =ref= the reference n
 #   FRAG_END_MOTIF_SEED      end-motif subsample seed
 #   FRAG_LENGTH_HIST_START   shortest fragment length in the histograms (bp)
 #   FRAG_LENGTH_HIST_END     longest fragment length in the histograms (bp)
-#   FRAG_FPROFILES_K         number of F-profile components
+#   FRAG_FPROFILES_K         number of F-profiles learned from the libraries
+#   FRAG_FOUNDER_PROFILES    motif x profile table of the published F-profiles
 #
 # The wrapper must also:
 # - provide the raw reads of every library as
@@ -3738,18 +3750,252 @@ fwrite(mds_dt, output_csv)
 #+end_src
 
 **** F-profiles
-NMF decomposition on end motif frequencies followed by NNLS deconvolution. Learns 6 latent motif signatures (F-profiles) and quantifies each library's contribution to each signature. Adapted from candetect_cfdna_pipeline =fprofiles.py=.
+F-profiles split the end motifs of a library into cutting patterns. The step reports two sets of shares. The founder shares use the six profiles of Zhou et al. (2023, [[https://doi.org/10.1073/pnas.2220982120][doi 10.1073/pnas.2220982120]]), which were learned from 93 cfDNA samples of nuclease-knockout and wild-type mice. The paper links profile I to DNASE1L3, II to DNASE1, and III to DFFB. These shares mean the same in every run. The learned shares use profiles found by NMF in the libraries of the run. Their number is =FRAG_FPROFILES_K= or the number of libraries, whichever is smaller, and their meaning changes with the libraries.
+
+Both use normalized end-motif frequencies, as in the paper: the observed fraction of a 4-mer divided by its expected fraction in the genome, rescaled to sum to 1. The rule below counts the 4-mers of the read regions, on both strands because fragment ends fall on both. On the full human reference it took 25 seconds and 1.9 GB of memory on jeff-beast (one run).
+
+#+begin_src snakemake
+rule frag_expected_motifs:
+    message:
+        "Count the 4-mers of the read regions, the expected end-motif frequencies"
+    conda:
+        CONDA_FRAG
+    input:
+        script = f"{R_FRAG}/scripts/frag_expected_motifs.py",
+        checks = f"{R_FRAG}/scripts/frag_checks.py",
+        # the index rule makes the FASTA as a side file of the index it declares
+        fai = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa.fai",
+        bed = f"{D_FRAG}/ref/{{ref_name}}.read_regions.bed",
+    log:
+        cmd = f"{D_LOGS}/{{ref_name}}_frag_expected_motifs.log",
+    benchmark:
+        f"{D_BENCHMARK}/{{ref_name}}_frag_expected_motifs.tsv"
+    params:
+        fasta = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa",
+    resources:
+        concurrency = 10,
+    threads:
+        1
+    output:
+        tsv = f"{D_FRAG}/motifs/{{ref_name}}.expected_motifs.tsv",
+    shell:
+        """
+        exec &>> "{log.cmd}"
+        echo "[expected_motifs] $(date) ref={wildcards.ref_name}"
+
+        python3 {input.script} "{params.fasta}" "{input.bed}" "{output.tsv}"
+        """
+#+end_src
+
+#+begin_src python :tangle ./scripts/frag_expected_motifs.py
+#!/usr/bin/env python3
+"""frag_expected_motifs.py: how often each 4-mer occurs in the regions frag reads.
+
+Counts every 4-mer that lies inside a region, on both strands, because a
+fragment end can fall on either strand. frag_fprofiles.py divides the observed
+end-motif fractions by these fractions, as in Zhou et al. 2023
+(doi 10.1073/pnas.2220982120), so that a motif is not scored high for being
+common in the genome. A 4-mer with a base other than A, C, G, or T is skipped.
+
+Usage:
+    frag_expected_motifs.py <reference.fa> <regions.bed> <out.tsv>
+
+out.tsv: motif, count, fraction (256 rows).
+"""
+
+import argparse
+import os
+import sys
+from itertools import product
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from frag_checks import check_nonempty  # noqa: E402
+
+MOTIFS = ["".join(p) for p in product("ACGT", repeat=4)]
+CODE = np.full(256, 255, dtype=np.uint8)
+for i, base in enumerate("ACGT"):
+    CODE[ord(base)] = CODE[ord(base.lower())] = i
+
+
+def read_regions(path):
+    """Region intervals per contig: {contig: [(start, end), ...]}."""
+    bed = pd.read_csv(path, sep="\t", header=None, usecols=[0, 1, 2], dtype={0: str})
+    check_nonempty(bed, "regions")
+    return {c: list(zip(d[1], d[2])) for c, d in bed.groupby(0)}
+
+
+def read_contigs(path, wanted):
+    """Yield (name, sequence bytes) for the wanted contigs of a FASTA."""
+    name, parts = None, []
+    with open(path, "rb") as fh:
+        for line in fh:
+            if line.startswith(b">"):
+                if name in wanted:
+                    yield name, b"".join(parts)
+                name, parts = line[1:].split()[0].decode(), []
+            elif name in wanted:
+                parts.append(line.strip())
+    if name in wanted:
+        yield name, b"".join(parts)
+
+
+def count_kmers(seq):
+    """Counts of the 256 4-mers on the given strand of a sequence."""
+    code = CODE[np.frombuffer(seq, dtype=np.uint8)]
+    if len(code) < 4:
+        return np.zeros(256, dtype=np.int64)
+    known = code < 4
+    known = known[:-3] & known[1:-2] & known[2:-1] & known[3:]
+    kmer = (code[:-3] << 6) + (code[1:-2] << 4) + (code[2:-1] << 2) + code[3:]
+    return np.bincount(kmer[known], minlength=256)
+
+
+def both_strands(counts):
+    """Add to each 4-mer the count of its reverse complement."""
+    pair = str.maketrans("ACGT", "TGCA")
+    other = [MOTIFS.index(m.translate(pair)[::-1]) for m in MOTIFS]
+    return counts + counts[other]
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("fasta", help="reference FASTA, uncompressed")
+    p.add_argument("regions", help="regions the fragment ends come from (BED)")
+    p.add_argument("out", help="motif, count, fraction (TSV)")
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    regions = read_regions(args.regions)
+    counts, seen = np.zeros(256, dtype=np.int64), set()
+    for contig, seq in read_contigs(args.fasta, regions):
+        seen.add(contig)
+        for start, end in regions[contig]:
+            counts += count_kmers(seq[start:end])
+    if seen != set(regions):
+        raise ValueError(f"[check] contigs not in the FASTA: {sorted(set(regions) - seen)}")
+    counts = both_strands(counts)
+    if (counts == 0).any():
+        raise ValueError("[check] a 4-mer never occurs in the regions")
+    print(f"[check] 4-mers counted: {counts.sum()}", file=sys.stderr)
+    out = pd.DataFrame({"motif": MOTIFS, "count": counts, "fraction": counts / counts.sum()})
+    out.to_csv(args.out, sep="\t", index=False)
+
+
+if __name__ == "__main__":
+    main()
+#+end_src
+
+The published table is read from the supplement of the paper by the script below. The article is licensed CC BY-NC-ND, so the table is downloaded by the user and is not part of the repository.
+
+#+begin_src python :tangle ./tools/get_founder_fprofiles.py
+#!/usr/bin/env python3
+"""get_founder_fprofiles.py: the six F-profiles of Zhou et al. 2023 as a table.
+
+Downloads the supplement of "Fragmentation landscape of cell-free DNA revealed
+by deconvolutional analysis of end motifs" (PNAS 120:e2220982120, doi
+10.1073/pnas.2220982120) from the PubMed Central open-access archive, reads
+Table S1, and writes motif and one column per profile (I to VI). The article is
+CC BY-NC-ND, so the repository holds this script and not the table. Needs
+pdftotext (poppler-utils) on PATH.
+
+The script stops unless the PDF has the expected md5, the table has all 256
+motifs, and the profiles sum to 1 within the rounding of the printed values.
+
+Usage:
+    get_founder_fprofiles.py <out.tsv> [--pdf <supplement.pdf>]
+"""
+
+import argparse
+import hashlib
+import re
+import subprocess
+import sys
+import urllib.request
+from itertools import product
+from pathlib import Path
+
+import pandas as pd
+
+URL = "https://pmc-oa-opendata.s3.amazonaws.com/PMC10151549.1/pnas.2220982120.sapp.pdf"
+MD5 = "7c57352b4e1bd04288d5a87bb719d515"
+PROFILES = ["I", "II", "III", "IV", "V", "VI"]
+MOTIFS = ["".join(p) for p in product("ACGT", repeat=4)]
+ROW = re.compile(r"^\s*([ACGT]{4})((?:\s+\d\.\d+){6})\s*$")
+
+
+def read_pdf(path):
+    """The supplement as bytes, from a local file or from the archive."""
+    if path:
+        data = Path(path).read_bytes()
+    else:
+        with urllib.request.urlopen(URL, timeout=120) as response:
+            data = response.read()
+    if hashlib.md5(data).hexdigest() != MD5:
+        raise ValueError("[check] the PDF is not the supplement this script was written for")
+    return data
+
+
+def pdf_text(data):
+    """Text of a PDF with its column layout kept."""
+    run = subprocess.run(
+        ["pdftotext", "-layout", "-", "-"], input=data, stdout=subprocess.PIPE, check=True
+    )
+    return run.stdout.decode()
+
+
+def parse_table(text):
+    """Table S1 as a motif x profile data frame, checked for completeness."""
+    rows = [m.groups() for m in map(ROW.match, text.splitlines()) if m]
+    table = pd.DataFrame(
+        [[float(v) for v in values.split()] for _, values in rows],
+        index=pd.Index([motif for motif, _ in rows], name="motif"),
+        columns=PROFILES,
+    )
+    if sorted(table.index) != MOTIFS:
+        raise ValueError(f"[check] Table S1: expected the 256 motifs once each, got {len(table)} rows")
+    # 256 values printed to 4 decimals.
+    if ((table.sum() - 1).abs() > 0.002).any():
+        raise ValueError(f"[check] Table S1: profile sums are {table.sum().round(4).tolist()}")
+    return table.loc[MOTIFS]
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("out", help="motif x profile table (TSV)")
+    p.add_argument("--pdf", help="read this copy of the supplement and do not download")
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    table = parse_table(pdf_text(read_pdf(args.pdf)))
+    table.to_csv(args.out, sep="\t")
+    print(f"[get_founder_fprofiles] {len(table)} motifs, {len(PROFILES)} profiles", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
+#+end_src
+
+The shares are a non-negative least squares fit of a library on the profiles, scaled to sum to 100%. The paper holds the sum at 100% during the fit. On kh_01 the weights sum to 1.008 before scaling, and the two ways differ by at most 0.6 percentage points.
 
 #+begin_src snakemake
 rule frag_fprofiles:
     message:
-        "Compute F-profiles (NMF + NNLS on end motifs)"
+        "F-profile shares of each library: published profiles and profiles learned by NMF"
     conda:
         CONDA_FRAG
     input:
         script = f"{R_FRAG}/scripts/frag_fprofiles.py",
         checks = f"{R_FRAG}/scripts/frag_checks.py",
         tsv = f"{D_FRAG}/motifs/{{ref_name}}.all_motifs.tsv",
+        expected = f"{D_FRAG}/motifs/{{ref_name}}.expected_motifs.tsv",
+        founder = FRAG_FOUNDER_PROFILES,
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_frag_fprofiles.log",
     benchmark:
@@ -3761,6 +4007,7 @@ rule frag_fprofiles:
     threads:
         1
     output:
+        founder = f"{D_FRAG}/features/{{ref_name}}.founder_fprofiles.tsv",
         fprof = f"{D_FRAG}/features/{{ref_name}}.fprofiles.tsv",
         motif_per_fprof = f"{D_FRAG}/features/{{ref_name}}.motif_per_fprofile.tsv",
     shell:
@@ -3768,69 +4015,117 @@ rule frag_fprofiles:
         exec &>> "{log.cmd}"
         echo "[fprofiles] $(date) ref={wildcards.ref_name} k={params.n_components}"
 
-        mkdir -p "$(dirname {output.fprof})"
         python3 {input.script} \
-          "{input.tsv}" {params.n_components} "{output.fprof}" "{output.motif_per_fprof}"
+          "{input.tsv}" "{input.expected}" "{input.founder}" {params.n_components} \
+          "{output.founder}" "{output.fprof}" "{output.motif_per_fprof}"
         """
 #+end_src
 
 #+begin_src python :tangle ./scripts/frag_fprofiles.py
 #!/usr/bin/env python3
-"""F-profile decomposition of end motif frequencies.
+"""frag_fprofiles.py: share of each end-motif profile (F-profile) in each library.
 
-NMF learns latent motif signatures, then NNLS deconvolves each sample's
-motif profile into F-profile contributions (percentages summing to 100).
+Both results come from the same end-motif frequencies: the observed fraction of
+a 4-mer divided by its fraction in the genome regions, rescaled to sum to 1.
+
+founder: the profiles in <founder.tsv>, the same for every run. The six profiles
+         of Zhou et al. 2023 come from tools/get_founder_fprofiles.py.
+learned: k profiles found by NMF in the libraries of this run. Their number and
+         their meaning change with the libraries.
+
+The fit is non-negative least squares (NNLS) of a library on the profiles, and
+the weights are reported as percentages that sum to 100. The profiles are scaled
+to sum to 1 before the fit, so a library mixed half and half from two profiles
+is 50 and 50.
+
+Usage:
+    frag_fprofiles.py <fractions.tsv> <expected.tsv> <founder.tsv> <k> \\
+        <founder_out.tsv> <learned_out.tsv> <learned_profiles_out.tsv>
 """
+
+import argparse
 import os
 import sys
+
 import numpy as np
 import pandas as pd
-from sklearn.decomposition import NMF
 from scipy.optimize import nnls
+from sklearn.decomposition import NMF
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from frag_checks import check_nonempty, log_n
+from frag_checks import check_nonempty, log_n  # noqa: E402
 
-motif_tsv = sys.argv[1]
-n_components = int(sys.argv[2])
-out_fprof = sys.argv[3]
-out_motif_per_fprof = sys.argv[4]
 
-motifs_df = pd.read_csv(motif_tsv, sep="\t").fillna(0)
-check_nonempty(motifs_df, "motifs_df")
-log_n(motifs_df, "motifs read")
-M = motifs_df.iloc[:, 1:].astype(float).T  # samples x motifs
+def read_table(path, label):
+    """A motif-indexed table; stops when it is empty."""
+    return check_nonempty(pd.read_csv(path, sep="\t", index_col=0), label)
 
-n_components = min(n_components, M.shape[0], M.shape[1])
 
-nmf = NMF(
-    n_components=n_components,
-    init="random",
-    random_state=42,
-    max_iter=100000,
-)
-W = nmf.fit_transform(M)
-F = nmf.components_  # components x motifs
+def same_motifs(table, motifs, label):
+    """The table in the order of motifs; stops when the motif sets differ."""
+    if set(table.index) != set(motifs) or table.index.has_duplicates:
+        raise ValueError(f"[check] {label}: motifs differ from the library table")
+    return table.loc[motifs]
 
-# NNLS deconvolution per sample
-nnls_df = pd.DataFrame()
-for lib in motifs_df.columns[1:]:
-    sample_freqs = motifs_df[lib].values.astype(float)
-    P, _ = nnls(F.T, sample_freqs)
-    total = np.sum(P)
-    nnls_df[lib] = 100 * P / total if total > 0 else P
 
-nnls_df.index = [f"fprof{i+1}" for i in range(F.shape[0])]
-nnls_df.to_csv(out_fprof, sep="\t")
+def normalize(observed, expected):
+    """Observed over expected motif fractions, each library summing to 1."""
+    ratio = observed.div(expected, axis=0)
+    return ratio / ratio.sum()
 
-# Normalized motif profiles per F-profile
-F_norm = F / F.sum(axis=1, keepdims=True)
-F_df = pd.DataFrame(
-    F_norm,
-    columns=motifs_df.iloc[:, 0],
-    index=[f"fprof{i+1}" for i in range(F.shape[0])],
-)
-F_df.to_csv(out_motif_per_fprof, sep="\t")
+
+def learn_profiles(freq, k):
+    """k motif profiles (profile x motif) found by NMF, each summing to 1."""
+    limit = min(freq.shape)
+    if k > limit:
+        print(f"[check] learned profiles: {limit}, not {k}, from {limit} libraries", file=sys.stderr)
+    nmf = NMF(n_components=min(k, limit), init="random", random_state=42, max_iter=100000)
+    parts = nmf.fit(freq.T.values).components_
+    parts = parts[parts.sum(axis=1) > 0]
+    names = [f"fprof{i + 1}" for i in range(len(parts))]
+    return pd.DataFrame(parts / parts.sum(axis=1, keepdims=True), index=names, columns=freq.index)
+
+
+def shares(freq, profiles, label):
+    """Percentage of each profile in each library (profile x library)."""
+    out = {}
+    for lib in freq:
+        weight, _ = nnls(profiles.values.T, freq[lib].values)
+        r = np.corrcoef(weight @ profiles.values, freq[lib].values)[0, 1]
+        print(f"[check] {label} {lib}: correlation of fitted and observed {r:.3f}", file=sys.stderr)
+        out[lib] = 100 * weight / weight.sum()
+    return pd.DataFrame(out, index=profiles.index)
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("fractions", help="motif x library fraction matrix (TSV)")
+    p.add_argument("expected", help="motif, count, fraction in the genome regions (TSV)")
+    p.add_argument("founder", help="motif x published profile table (TSV)")
+    p.add_argument("k", type=int, help="number of profiles to learn from the libraries")
+    p.add_argument("founder_out", help="published profile x library percentages (TSV)")
+    p.add_argument("learned_out", help="learned profile x library percentages (TSV)")
+    p.add_argument("learned_profiles_out", help="learned profile x motif table (TSV)")
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    observed = log_n(read_table(args.fractions, "motif fractions"), "motifs read").fillna(0)
+    expected = same_motifs(read_table(args.expected, "expected"), observed.index, "expected")
+    founder = same_motifs(read_table(args.founder, "founder"), observed.index, "founder")
+    freq = normalize(observed, expected["fraction"])
+
+    founder = (founder / founder.sum()).T
+    shares(freq, founder, "founder").to_csv(args.founder_out, sep="\t")
+
+    learned = learn_profiles(freq, args.k)
+    shares(freq, learned, "learned").to_csv(args.learned_out, sep="\t")
+    learned.to_csv(args.learned_profiles_out, sep="\t")
+
+
+if __name__ == "__main__":
+    main()
 #+end_src
 
 *** Shared scripts / library
@@ -4141,6 +4436,17 @@ Test data is paired-end WGS (whole-genome sequencing) of cell-free DNA, not EM-s
 | SRR3819939    | lib003     | cancer  |
 | SRR3819940    | lib004     | cancer  |
 
+The F-profile table of the fixture, =tests/full/inputs/constructed_fprofiles.tsv=, is made up so that the repository does not hold the published table. It has three profiles over the 256 motifs: C ends four times as frequent as other ends, T ends four times as frequent, and all ends equal. Its shares describe no biology.
+
+#+begin_src python :tangle no
+from itertools import product
+
+print("motif", "made_up_C", "made_up_T", "made_up_even", sep="\t")
+for motif in map("".join, product("ACGT", repeat=4)):
+    c, u = (4 if motif[0] == base else 1 for base in "CT")
+    print(motif, c / 448, u / 448, 1 / 256, sep="\t")
+#+end_src
+
 *** Test sample sheet
 The fixture sample sheet lists the four libraries of BioProject [[https://www.ncbi.nlm.nih.gov/bioproject/PRJNA326698][PRJNA326698]]. The test wrapper selects lib001 and lib002, which are the healthy reference, and lib003, a cancer library, so the GC step and the arm z-scores also run on a library outside the reference.
 
@@ -4191,6 +4497,7 @@ nmf:
 
 fprofiles:
   n_components: 6
+  founder_tsv: tests/full/inputs/constructed_fprofiles.tsv   # three made-up profiles, not the published table
 
 #+end_src
 
@@ -4281,7 +4588,8 @@ FRAG_END_MOTIF_MAX_ENDS = int(config.get("end_motif", {}).get("max_ends") or 0) 
 FRAG_END_MOTIF_SEED     = config.get("end_motif", {}).get("seed", 42)
 FRAG_LENGTH_HIST_START  = config.get("length_hist", {}).get("start", 30)
 FRAG_LENGTH_HIST_END    = config.get("length_hist", {}).get("end", 700)
-FRAG_FPROFILES_K        = config.get("fprofiles", {}).get("n_components", 6)
+FRAG_FPROFILES_K        = config["fprofiles"].get("n_components", 6)
+FRAG_FOUNDER_PROFILES   = config["fprofiles"]["founder_tsv"]
 
 # ------------------------------------------------------------------------------
 # Load Tabular Configuration
@@ -4483,6 +4791,10 @@ rule all:
         # F-profiles
         expand(
             f"{D_FRAG}/features/{{ref_name}}.fprofiles.tsv",
+            ref_name=frag_ref_names,
+        ),
+        expand(
+            f"{D_FRAG}/features/{{ref_name}}.founder_fprofiles.tsv",
             ref_name=frag_ref_names,
         ),
 
@@ -5240,6 +5552,7 @@ FRAG_END_MOTIF_SEED = 42
 FRAG_LENGTH_HIST_START = 30
 FRAG_LENGTH_HIST_END = 700
 FRAG_FPROFILES_K = 6
+FRAG_FOUNDER_PROFILES = {out!r} + "/founder.tsv"
 
 rule all:
     input: []
@@ -5334,7 +5647,7 @@ REBUILT = [
     "chr22.exclude.blacklist.bed.gz",
     "chr22.exclude.blacklist.bed.gz.tbi",
 ]
-KEPT = ["cytoBand.chr22.txt", "delfi_bins.chr22.tsv"]
+KEPT = ["cytoBand.chr22.txt", "delfi_bins.chr22.tsv", "constructed_fprofiles.tsv"]
 
 
 def test_cleanup_keeps_fixtures_it_does_not_rebuild(tmp_path):
@@ -6144,13 +6457,12 @@ def test_the_p_arm_of_an_acrocentric_chromosome_is_left_out(tmp_path):
     assert list(z.columns) == ["chr13_q"]
 #+end_src
 
-Our frag decomposition tests give [[file:scripts/frag_nmf_length_features.py][=scripts/frag_nmf_length_features.py=]] and [[file:scripts/frag_fprofiles.py][=scripts/frag_fprofiles.py=]] four libraries built as known mixtures of two profiles that share no length or motif, and assert that the two components are the two profiles and that a library made of one profile loads on one component.
+The decomposition test gives [[file:scripts/frag_nmf_length_features.py][=scripts/frag_nmf_length_features.py=]] four libraries built as known mixtures of two length profiles that share no length, and asserts that the two components are the two profiles and that a library made of one profile loads on one component.
 
 #+begin_src python :tangle ./tests/unit/test_decompositions.py :mkdirp yes
-"""Known-answer tests for scripts/frag_nmf_length_features.py and
-scripts/frag_fprofiles.py.
+"""Known-answer tests for scripts/frag_nmf_length_features.py.
 
-Four libraries are mixtures of two profiles that share no length (or motif):
+Four libraries are mixtures of two profiles that share no length:
 libA is profile 1, libB is profile 2, libC is half of each, and libD is a
 quarter of profile 1 and three quarters of profile 2. A two-component
 decomposition of such data has one solution up to the order and the scale of
@@ -6170,9 +6482,6 @@ MIX = {"libA": (1, 0), "libB": (0, 1), "libC": (0.5, 0.5), "libD": (0.25, 0.75)}
 LENGTHS = [str(n) for n in (100, 101, 102, 103, 104, 160, 161, 162, 163, 164)]
 LENGTH_1 = np.array([0.1, 0.2, 0.4, 0.2, 0.1, 0, 0, 0, 0, 0])
 LENGTH_2 = np.array([0, 0, 0, 0, 0, 0.3, 0.3, 0.2, 0.1, 0.1])
-MOTIFS = ["AAAA", "AAAC", "AAAG", "CCCA", "CCCC", "CCCG"]
-MOTIF_1 = np.array([50, 30, 20, 0, 0, 0.0])
-MOTIF_2 = np.array([0, 0, 0, 10, 30, 60.0])
 
 
 def nmf(tmp_path):
@@ -6187,24 +6496,6 @@ def nmf(tmp_path):
         check=True,
     )
     return freq, pd.read_csv(w_csv, index_col=0), pd.read_csv(h_csv, index_col=0)
-
-
-def fprofiles(tmp_path, n_components=2):
-    table = pd.DataFrame({"motif": MOTIFS})
-    for lib, (a, b) in MIX.items():
-        table[lib] = a * MOTIF_1 + b * MOTIF_2
-    motif_tsv = tmp_path / "motifs.tsv"
-    table.to_csv(motif_tsv, sep="\t", index=False)
-    fprof_tsv, per_tsv = tmp_path / "fprofiles.tsv", tmp_path / "motif_per_fprofile.tsv"
-    subprocess.run(
-        [sys.executable, str(SCRIPTS / "frag_fprofiles.py"),
-         str(motif_tsv), str(n_components), str(fprof_tsv), str(per_tsv)],
-        check=True,
-    )
-    return (
-        pd.read_csv(fprof_tsv, sep="\t", index_col=0),
-        pd.read_csv(per_tsv, sep="\t", index_col=0),
-    )
 
 
 def test_nmf_components_are_the_two_length_profiles(tmp_path):
@@ -6223,39 +6514,180 @@ def test_nmf_loads_a_one_profile_library_on_one_component(tmp_path):
     for lib in ("libA", "libB"):
         assert w.loc[lib].min() == pytest.approx(0, abs=1e-6)
         assert w.loc[lib].max() > 0.1
+#+end_src
+
+The F-profile tests build a genome in which each 4-mer has a known count, and libraries mixed from two known profiles as a sequencer would see them, with each motif weighted by how often the genome offers it. They assert the 4-mer counts on both strands, the mixing fractions for the published and for the learned profiles, that the published shares of a library do not depend on the other libraries, and that an incomplete or mis-read Table S1 is refused.
+
+#+begin_src python :tangle ./tests/unit/test_fprofiles.py :mkdirp yes
+"""Known-answer tests for scripts/frag_expected_motifs.py,
+scripts/frag_fprofiles.py, and tools/get_founder_fprofiles.py.
+
+The genome is made so that no 4-mer has the same expected fraction as another,
+and the libraries are mixtures of two profiles that share no motif. The profile
+script therefore gives the right shares only when it divides by the expected
+fractions and scales the profiles.
+"""
+
+import subprocess
+import sys
+from itertools import product
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPTS = REPO / "scripts"
+sys.path.insert(0, str(REPO / "tools"))
+from get_founder_fprofiles import parse_table  # noqa: E402
+
+MOTIFS = ["".join(p) for p in product("ACGT", repeat=4)]
+MIX = {"libA": (1, 0), "libB": (0, 1), "libC": (0.5, 0.5), "libD": (0.25, 0.75)}
 
 
-def test_fprofiles_are_the_two_motif_profiles(tmp_path):
-    fprof, per = fprofiles(tmp_path)
-    assert list(fprof.index) == ["fprof1", "fprof2"] and list(fprof.columns) == list(MIX)
-    assert list(per.columns) == MOTIFS
-    assert per.sum(axis=1).tolist() == pytest.approx([1, 1])
-    first = 0 if per.iloc[0, :3].sum() > 0.5 else 1
-    assert per.iloc[first].values == pytest.approx(MOTIF_1 / 100, abs=1e-4)
-    assert per.iloc[1 - first].values == pytest.approx(MOTIF_2 / 100, abs=1e-4)
+def script(name, *args):
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS / name), *map(str, args)], capture_output=True, text=True
+    )
 
 
-def test_fprofile_percentages_sum_to_100_and_a_one_profile_library_is_100(tmp_path):
-    fprof, _ = fprofiles(tmp_path)
-    assert fprof.sum(axis=0).tolist() == pytest.approx([100] * 4)
-    assert sorted(fprof["libA"].round(3)) == [0, 100]
-    assert sorted(fprof["libB"].round(3)) == [0, 100]
+def scaled(values):
+    return np.array(values, dtype=float) / np.sum(values)
 
 
-def test_more_components_than_libraries_are_reduced_to_the_library_count(tmp_path):
-    fprof, per = fprofiles(tmp_path, n_components=6)
-    assert len(fprof) == len(per) == 4
+# Profile 1 has A and C ends, profile 2 has G and T ends. Within a profile the
+# motifs differ, so the two are not flat.
+PROFILE_1 = scaled([1 + i % 5 if m[0] in "AC" else 0 for i, m in enumerate(MOTIFS)])
+PROFILE_2 = scaled([1 + i % 3 if m[0] in "GT" else 0 for i, m in enumerate(MOTIFS)])
+EXPECTED = scaled([10 + i for i in range(256)])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="The percentages follow the scale of the NMF components. The half-and-half "
-    "library reports about 32% and 68%. Whether each profile is scaled to sum to 1 "
-    "before the per-library fit is an open method decision.",
-)
-def test_a_half_and_half_library_reports_half_for_each_profile(tmp_path):
-    fprof, _ = fprofiles(tmp_path)
-    assert fprof["libC"].tolist() == pytest.approx([50, 50], abs=0.5)
+def expected_motifs(tmp_path, fasta, bed):
+    (tmp_path / "ref.fa").write_text(fasta)
+    (tmp_path / "regions.bed").write_text(bed)
+    out = tmp_path / "expected.tsv"
+    res = script("frag_expected_motifs.py", tmp_path / "ref.fa", tmp_path / "regions.bed", out)
+    return res, out
+
+
+def fprofiles(tmp_path, k=2, founder=None, libraries=MIX):
+    # What a sequencer sees: the profile times how often the genome offers the motif.
+    observed = pd.DataFrame(
+        {lib: scaled((a * PROFILE_1 + b * PROFILE_2) * EXPECTED) for lib, (a, b) in libraries.items()},
+        index=pd.Index(MOTIFS, name="motif"),
+    )
+    if founder is None:
+        # Sums of 1 and 3: the shares must not follow the scale of the table.
+        founder = pd.DataFrame({"one": PROFILE_1, "two": 3 * PROFILE_2}, index=observed.index)
+    expected = pd.DataFrame({"count": 1, "fraction": EXPECTED}, index=observed.index)
+    paths = [tmp_path / f"{n}.tsv" for n in ("observed", "expected", "founder", "f", "l", "p")]
+    for table, path in zip((observed, expected, founder), paths):
+        table.sample(frac=1, random_state=1).to_csv(path, sep="\t")
+    res = script("frag_fprofiles.py", *paths[:3], k, *paths[3:])
+    if res.returncode:
+        return res
+    return [pd.read_csv(p, sep="\t", index_col=0) for p in paths[3:]] + [res.stderr]
+
+
+# ---- expected 4-mer fractions --------------------------------------------------
+
+
+def all_kmers():
+    """A 259-base sequence that holds each 4-mer once."""
+    seq, seen = "AAAA", {"AAAA"}
+    while len(seen) < 256:
+        # Prefer-largest rule: append the last base that makes a new 4-mer.
+        seq += next(b for b in "TGCA" if seq[-3:] + b not in seen)
+        seen.add(seq[-4:])
+    return seq
+
+
+def test_both_strands_of_each_4mer_in_the_regions_are_counted(tmp_path):
+    # Each 4-mer once, plus AAAC twice inside the regions of a second contig.
+    # AAAC outside the regions, on chrX, or with an N is not counted, nor is a
+    # 4-mer that crosses the end of a region.
+    fasta = f">chr1 x\n{all_kmers()}\n>chr2\nAAACNaaac\nAAACC\n>chrX\nAAAC\n"
+    res, out = expected_motifs(tmp_path, fasta, "chr1\t0\t259\nchr2\t0\t9\nchr2\t9\t12\n")
+    assert res.returncode == 0, res.stderr
+    table = pd.read_csv(out, sep="\t", index_col=0)
+    assert list(table.index) == MOTIFS
+    assert table.loc[["AAAC", "GTTT"], "count"].tolist() == [4, 4]
+    assert (table["count"].drop(["AAAC", "GTTT"]) == 2).all()
+    assert table["fraction"].tolist() == pytest.approx((table["count"] / 516).tolist())
+
+
+def test_a_region_on_a_contig_the_reference_lacks_stops_the_script(tmp_path):
+    res, _ = expected_motifs(tmp_path, f">chr1\n{all_kmers()}\n", "chr1\t0\t259\nchr2\t0\t9\n")
+    assert res.returncode != 0 and "['chr2']" in res.stderr
+
+
+def test_a_4mer_that_never_occurs_stops_the_script(tmp_path):
+    res, _ = expected_motifs(tmp_path, ">chr1\nAAAAAAAA\n", "chr1\t0\t8\n")
+    assert res.returncode != 0 and "never occurs" in res.stderr
+
+
+# ---- profile shares ------------------------------------------------------------
+
+
+def test_published_profile_shares_are_the_mixing_fractions(tmp_path):
+    founder, _, _, _ = fprofiles(tmp_path)
+    assert list(founder.index) == ["one", "two"] and list(founder.columns) == list(MIX)
+    for lib, (a, b) in MIX.items():
+        assert founder[lib].tolist() == pytest.approx([100 * a, 100 * b], abs=1e-6)
+
+
+def test_published_profile_shares_of_a_library_do_not_depend_on_the_others(tmp_path):
+    together, *_ = fprofiles(tmp_path)
+    alone, *_ = fprofiles(tmp_path, libraries={"libD": MIX["libD"]})
+    assert alone["libD"].tolist() == pytest.approx(together["libD"].tolist(), abs=1e-9)
+
+
+def test_learned_profiles_and_shares_are_the_mixture(tmp_path):
+    _, learned, profiles, _ = fprofiles(tmp_path)
+    assert list(learned.index) == list(profiles.index) == ["fprof1", "fprof2"]
+    assert profiles.sum(axis=1).tolist() == pytest.approx([1, 1])
+    profiles = profiles[MOTIFS]
+    first = "fprof1" if profiles.loc["fprof1", MOTIFS[:128]].sum() > 0.5 else "fprof2"
+    second = "fprof2" if first == "fprof1" else "fprof1"
+    assert profiles.loc[first].values == pytest.approx(PROFILE_1, abs=1e-4)
+    assert profiles.loc[second].values == pytest.approx(PROFILE_2, abs=1e-4)
+    for lib, (a, b) in MIX.items():
+        assert learned.loc[[first, second], lib].tolist() == pytest.approx([100 * a, 100 * b], abs=0.5)
+
+
+def test_more_learned_profiles_than_libraries_are_reduced_with_a_message(tmp_path):
+    _, learned, profiles, log = fprofiles(tmp_path, k=6)
+    assert len(learned) == len(profiles) <= 4
+    assert "learned profiles: 4, not 6, from 4 libraries" in log
+
+
+def test_a_profile_table_that_lacks_a_motif_stops_the_script(tmp_path):
+    founder = pd.DataFrame({"one": PROFILE_1}, index=pd.Index(MOTIFS, name="motif")).iloc[1:]
+    res = fprofiles(tmp_path, founder=founder)
+    assert res.returncode != 0 and "founder: motifs differ" in res.stderr
+
+
+# ---- published table -----------------------------------------------------------
+
+
+def table_text(value="0.0039", skip=None):
+    rows = [f"  {m}   " + "  ".join([value] * 6) for m in MOTIFS if m != skip]
+    return "Table S1. 256 4-mer end motif frequencies\n F-profile\n I II\n" + "\n".join(rows) + "\n12\n"
+
+
+def test_table_s1_is_read_from_the_text_of_the_supplement():
+    table = parse_table(table_text())
+    assert list(table.index) == MOTIFS
+    assert list(table.columns) == ["I", "II", "III", "IV", "V", "VI"]
+    assert (table == 0.0039).all(axis=None)
+
+
+def test_table_s1_with_a_missing_row_or_a_wrong_sum_is_refused():
+    with pytest.raises(ValueError, match="got 255 rows"):
+        parse_table(table_text(skip="ACGT"))
+    with pytest.raises(ValueError, match="profile sums"):
+        parse_table(table_text(value="0.0050"))
 #+end_src
 
 The ratio tests give [[file:scripts/make_ratios.R][=scripts/make_ratios.R=]] short and long counts of two libraries in two bins and assert the short/long ratio and its value centered within the library. They give [[file:scripts/ratio_row_normalize.R][=scripts/ratio_row_normalize.R=]] ratios of 1, 2, 3 and 2, 4, 6 in three bins, which both become -1, 0, 1, with a chrX bin and a bin that one library lacks, which are dropped.
@@ -6565,7 +6997,7 @@ def test_schema_declares_exactly_the_keys_the_wrapper_reads():
 #+end_src
 
 *** Pinned outputs
-The fixture run's deterministic outputs are checked by =tools/check_expected_outputs.sh tests/full=, which prints =ok= or =DIFF= per file and exits 1 on any difference; =--write= regenerates the expectations. Byte-stable files (37) are pinned by md5 in =tests/expected_outputs.md5= (a =.gz= file is summed on its decompressed bytes): the per-bin counts, fragment BEDs and GC distributions, ratios and row-normalized ratios, length histograms, end-motif counts and matrices, motif diversity, and the read regions and DELFI bins. Five floating-point tables change in their last digits with the BLAS kernel (the NMF W and H matrices, the F-profiles, the motif-per-F-profile table and the arm z-scores; their md5 differed between =OPENBLAS_CORETYPE= Haswell, SkylakeX and Prescott, by at most 4.2 × 10⁻¹² absolute), so they are compared numerically against copies in =tests/expected/=: same shape and row and column labels, and =numpy.isclose= with =rtol= 1e-6 and =atol= 1e-9. The check also fails when the md5 file does not list exactly the pinned file set, so an empty or truncated pin file cannot pass. The arm z-score table is a weak check on this fixture: both libraries are the healthy reference and chr22 has one scored arm, so the two z-scores are always ±0.7071 whatever the counts; the pinned per-bin counts carry the check on the inputs to that step. Left out: the filtered BAMs (their headers differ between runs), the three QC PDFs and the two fastp HTML reports (both differed between runs), the fastp JSON and processed FASTQs (their content depends on fastp's threading and the paths it records), the aligned BAMs and the BWA index (large binaries downstream steps already cover), and =healthy_med.rds= (R serialization format depends on the R version).
+The fixture run's deterministic outputs are checked by =tools/check_expected_outputs.sh tests/full=, which prints =ok= or =DIFF= per file and exits 1 on any difference; =--write= regenerates the expectations. Byte-stable files (38) are pinned by md5 in =tests/expected_outputs.md5= (a =.gz= file is summed on its decompressed bytes): the per-bin counts, fragment BEDs and GC distributions, ratios and row-normalized ratios, length histograms, end-motif counts and matrices, expected 4-mer counts, motif diversity, and the read regions and DELFI bins. Six floating-point tables change in their last digits with the BLAS kernel (the NMF W and H matrices, the founder and learned F-profile shares, the motif-per-F-profile table and the arm z-scores; their md5 differed between =OPENBLAS_CORETYPE= Haswell, SkylakeX and Prescott, by at most 4.2 × 10⁻¹² absolute), so they are compared numerically against copies in =tests/expected/=: same shape and row and column labels, and =numpy.isclose= with =rtol= 1e-6 and =atol= 1e-9. The check also fails when the md5 file does not list exactly the pinned file set, so an empty or truncated pin file cannot pass. The arm z-score table is a weak check on this fixture: both libraries are the healthy reference and chr22 has one scored arm, so the two z-scores are always ±0.7071 whatever the counts; the pinned per-bin counts carry the check on the inputs to that step. Left out: the filtered BAMs (their headers differ between runs), the three QC PDFs and the two fastp HTML reports (both differed between runs), the fastp JSON and processed FASTQs (their content depends on fastp's threading and the paths it records), the aligned BAMs and the BWA index (large binaries downstream steps already cover), and =healthy_med.rds= (R serialization format depends on the R version).
 
 #+begin_src bash :tangle ./tools/check_expected_outputs.sh
 #!/usr/bin/env bash
@@ -6617,6 +7049,7 @@ FILES=(
   histograms/lib002.chr22.length_hist.tsv
   histograms/lib003.chr22.length_hist.tsv
   motifs/chr22.all_motifs.tsv
+  motifs/chr22.expected_motifs.tsv
   motifs/chr22.motif_counts.tsv
   motifs/lib001.chr22.motif_counts.tsv
   motifs/lib002.chr22.motif_counts.tsv
@@ -6626,6 +7059,7 @@ FILES=(
 )
 FLOAT_FILES=(
   features/chr22.arm_zscores.csv
+  features/chr22.founder_fprofiles.tsv
   features/chr22.fprofiles.tsv
   features/chr22.motif_per_fprofile.tsv
   features/chr22.nmf_2.H.csv
@@ -6715,6 +7149,8 @@ Checks of the pipeline on real, full-genome data. These run on jeff-beast agains
 *** Full-genome run (kh_01)
 A single healthy library, kh_01 (NovaSeq X), run through the whole module on the full ncbi_hg38 reference on jeff-beast, with outputs under =/mnt/data/projects/cfdna/frag/=. It checks that every rule runs at full-genome scale, which the chr22 fixture cannot. It is not run in CI. On [2026-03-24 Tue] all 27 of 27 steps completed. Arm z-scores are all NA and the NMF and F-profile outputs are degenerate with one library, as expected.
 
+[2026-12-31 Thu] The published F-profile shares of kh_01, computed with the scripts of this version from 290,002,503 fragment ends, are I 43.3%, II 7.3%, III 4.5%, IV 5.1%, V 23.1%, and VI 16.7%. In the 18 human plasma samples of Zhou et al. (2023), I has a median of 42.9% (range 33.2 to 48.7%) and II a median of 12.5% (range 6.2 to 18.4%), so both are in range. The fitted and observed normalized frequencies correlate at 0.984, and at 0.777 when the frequencies are not divided by the genome's.
+
 #+begin_example
 snakemake -s workflows/cfdna-test.smk --configfile config/cfdna-test.yaml --use-conda --cores 32
 #+end_example
@@ -6756,6 +7192,7 @@ nmf:
 
 fprofiles:
   n_components: 6
+  founder_tsv: /mnt/data/projects/cfdna/inputs/zhou2023_fprofiles.tsv
 #+end_src
 
 #+begin_src snakemake :tangle ./workflows/cfdna-test.smk
@@ -6839,7 +7276,8 @@ FRAG_END_MOTIF_MAX_ENDS = int(config.get("end_motif", {}).get("max_ends") or 0) 
 FRAG_END_MOTIF_SEED     = config.get("end_motif", {}).get("seed", 42)
 FRAG_LENGTH_HIST_START  = config.get("length_hist", {}).get("start", 30)
 FRAG_LENGTH_HIST_END    = config.get("length_hist", {}).get("end", 700)
-FRAG_FPROFILES_K        = config.get("fprofiles", {}).get("n_components", 6)
+FRAG_FPROFILES_K        = config["fprofiles"].get("n_components", 6)
+FRAG_FOUNDER_PROFILES   = config["fprofiles"]["founder_tsv"]
 
 # ------------------------------------------------------------------------------
 # Load Tabular Configuration
@@ -7041,6 +7479,10 @@ rule all:
         # F-profiles
         expand(
             f"{D_FRAG}/features/{{ref_name}}.fprofiles.tsv",
+            ref_name=frag_ref_names,
+        ),
+        expand(
+            f"{D_FRAG}/features/{{ref_name}}.founder_fprofiles.tsv",
             ref_name=frag_ref_names,
         ),
 

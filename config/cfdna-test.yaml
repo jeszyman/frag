@@ -34,3 +34,4 @@ nmf:
 
 fprofiles:
   n_components: 6
+  founder_tsv: /mnt/data/projects/cfdna/inputs/zhou2023_fprofiles.tsv

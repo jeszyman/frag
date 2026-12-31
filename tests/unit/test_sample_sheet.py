@@ -80,6 +80,7 @@ FRAG_END_MOTIF_SEED = 42
 FRAG_LENGTH_HIST_START = 30
 FRAG_LENGTH_HIST_END = 700
 FRAG_FPROFILES_K = 6
+FRAG_FOUNDER_PROFILES = {out!r} + "/founder.tsv"
 
 rule all:
     input: []

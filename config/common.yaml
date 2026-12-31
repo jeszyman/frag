@@ -41,4 +41,5 @@ nmf:
   n_components: 2
 
 fprofiles:
-  n_components: 6
+  n_components: 6                          # profiles learned from the libraries of the run
+  founder_tsv: /path/to/zhou2023_fprofiles.tsv   # published profiles; python tools/get_founder_fprofiles.py <this path>

@@ -47,6 +47,7 @@ FILES=(
   histograms/lib002.chr22.length_hist.tsv
   histograms/lib003.chr22.length_hist.tsv
   motifs/chr22.all_motifs.tsv
+  motifs/chr22.expected_motifs.tsv
   motifs/chr22.motif_counts.tsv
   motifs/lib001.chr22.motif_counts.tsv
   motifs/lib002.chr22.motif_counts.tsv
@@ -56,6 +57,7 @@ FILES=(
 )
 FLOAT_FILES=(
   features/chr22.arm_zscores.csv
+  features/chr22.founder_fprofiles.tsv
   features/chr22.fprofiles.tsv
   features/chr22.motif_per_fprofile.tsv
   features/chr22.nmf_2.H.csv

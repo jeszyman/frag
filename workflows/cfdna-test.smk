@@ -78,7 +78,8 @@ FRAG_END_MOTIF_MAX_ENDS = int(config.get("end_motif", {}).get("max_ends") or 0) 
 FRAG_END_MOTIF_SEED     = config.get("end_motif", {}).get("seed", 42)
 FRAG_LENGTH_HIST_START  = config.get("length_hist", {}).get("start", 30)
 FRAG_LENGTH_HIST_END    = config.get("length_hist", {}).get("end", 700)
-FRAG_FPROFILES_K        = config.get("fprofiles", {}).get("n_components", 6)
+FRAG_FPROFILES_K        = config["fprofiles"].get("n_components", 6)
+FRAG_FOUNDER_PROFILES   = config["fprofiles"]["founder_tsv"]
 
 # ------------------------------------------------------------------------------
 # Load Tabular Configuration
@@ -280,6 +281,10 @@ rule all:
         # F-profiles
         expand(
             f"{D_FRAG}/features/{{ref_name}}.fprofiles.tsv",
+            ref_name=frag_ref_names,
+        ),
+        expand(
+            f"{D_FRAG}/features/{{ref_name}}.founder_fprofiles.tsv",
             ref_name=frag_ref_names,
         ),
 

@@ -1,7 +1,7 @@
 $schema: "https://json-schema.org/draft/2020-12/schema"
 title: frag wrapper configuration (workflows/test.smk, workflows/cfdna-test.smk)
 type: object
-required: [available-concurrency, repo-dir, conda, directories, sample-tsv-path, frag_ref_assemblies, delfi_bins, blklist, cytoband, healthy_libraries]
+required: [available-concurrency, repo-dir, conda, directories, sample-tsv-path, frag_ref_assemblies, delfi_bins, blklist, cytoband, healthy_libraries, fprofiles]
 properties:
   available-concurrency:
     type: integer
@@ -78,6 +78,8 @@ properties:
       n_components: {type: integer, minimum: 1}
   fprofiles:
     type: object
+    required: [founder_tsv]
     additionalProperties: false
     properties:
-      n_components: {type: integer, minimum: 1}
+      n_components: {type: integer, minimum: 1, description: number of F-profiles learned from the libraries of the run}
+      founder_tsv: {type: string, description: "motif x profile table of the published F-profiles, made by tools/get_founder_fprofiles.py"}

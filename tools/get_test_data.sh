@@ -41,7 +41,8 @@ main(){
 
 clean_inputs_dir() {
   # Remove only the files this script rebuilds; committed fixtures made
-  # elsewhere (cytoBand.chr22.txt, delfi_bins.chr22.tsv) stay.
+  # elsewhere (cytoBand.chr22.txt, delfi_bins.chr22.tsv, constructed_fprofiles.tsv)
+  # stay.
   mkdir -p "$out_dir"
   local acc
   for acc in "${RUNS[@]}"; do

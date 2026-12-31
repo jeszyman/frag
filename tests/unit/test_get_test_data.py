@@ -12,7 +12,7 @@ REBUILT = [
     "chr22.exclude.blacklist.bed.gz",
     "chr22.exclude.blacklist.bed.gz.tbi",
 ]
-KEPT = ["cytoBand.chr22.txt", "delfi_bins.chr22.tsv"]
+KEPT = ["cytoBand.chr22.txt", "delfi_bins.chr22.tsv", "constructed_fprofiles.tsv"]
 
 
 def test_cleanup_keeps_fixtures_it_does_not_rebuild(tmp_path):

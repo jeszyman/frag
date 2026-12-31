@@ -22,7 +22,8 @@
 #   FRAG_END_MOTIF_SEED      end-motif subsample seed
 #   FRAG_LENGTH_HIST_START   shortest fragment length in the histograms (bp)
 #   FRAG_LENGTH_HIST_END     longest fragment length in the histograms (bp)
-#   FRAG_FPROFILES_K         number of F-profile components
+#   FRAG_FPROFILES_K         number of F-profiles learned from the libraries
+#   FRAG_FOUNDER_PROFILES    motif x profile table of the published F-profiles
 #
 # The wrapper must also:
 # - provide the raw reads of every library as
@@ -836,15 +837,47 @@ rule frag_motif_diversity:
         Rscript {input.script} \
           "{input.tsv}" "{output.csv}"
         """
+rule frag_expected_motifs:
+    message:
+        "Count the 4-mers of the read regions, the expected end-motif frequencies"
+    conda:
+        CONDA_FRAG
+    input:
+        script = f"{R_FRAG}/scripts/frag_expected_motifs.py",
+        checks = f"{R_FRAG}/scripts/frag_checks.py",
+        # the index rule makes the FASTA as a side file of the index it declares
+        fai = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa.fai",
+        bed = f"{D_FRAG}/ref/{{ref_name}}.read_regions.bed",
+    log:
+        cmd = f"{D_LOGS}/{{ref_name}}_frag_expected_motifs.log",
+    benchmark:
+        f"{D_BENCHMARK}/{{ref_name}}_frag_expected_motifs.tsv"
+    params:
+        fasta = f"{D_FRAG}/ref/bwa/{{ref_name}}/{{ref_name}}.fa",
+    resources:
+        concurrency = 10,
+    threads:
+        1
+    output:
+        tsv = f"{D_FRAG}/motifs/{{ref_name}}.expected_motifs.tsv",
+    shell:
+        """
+        exec &>> "{log.cmd}"
+        echo "[expected_motifs] $(date) ref={wildcards.ref_name}"
+
+        python3 {input.script} "{params.fasta}" "{input.bed}" "{output.tsv}"
+        """
 rule frag_fprofiles:
     message:
-        "Compute F-profiles (NMF + NNLS on end motifs)"
+        "F-profile shares of each library: published profiles and profiles learned by NMF"
     conda:
         CONDA_FRAG
     input:
         script = f"{R_FRAG}/scripts/frag_fprofiles.py",
         checks = f"{R_FRAG}/scripts/frag_checks.py",
         tsv = f"{D_FRAG}/motifs/{{ref_name}}.all_motifs.tsv",
+        expected = f"{D_FRAG}/motifs/{{ref_name}}.expected_motifs.tsv",
+        founder = FRAG_FOUNDER_PROFILES,
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_frag_fprofiles.log",
     benchmark:
@@ -856,6 +889,7 @@ rule frag_fprofiles:
     threads:
         1
     output:
+        founder = f"{D_FRAG}/features/{{ref_name}}.founder_fprofiles.tsv",
         fprof = f"{D_FRAG}/features/{{ref_name}}.fprofiles.tsv",
         motif_per_fprof = f"{D_FRAG}/features/{{ref_name}}.motif_per_fprofile.tsv",
     shell:
@@ -863,7 +897,7 @@ rule frag_fprofiles:
         exec &>> "{log.cmd}"
         echo "[fprofiles] $(date) ref={wildcards.ref_name} k={params.n_components}"
 
-        mkdir -p "$(dirname {output.fprof})"
         python3 {input.script} \
-          "{input.tsv}" {params.n_components} "{output.fprof}" "{output.motif_per_fprof}"
+          "{input.tsv}" "{input.expected}" "{input.founder}" {params.n_components} \
+          "{output.founder}" "{output.fprof}" "{output.motif_per_fprof}"
         """
