@@ -128,6 +128,7 @@ frag/
 
 *** Change log
 - Development since last tag
+  - [2026-12-31 Thu] The links =resources/inline_html.py= and =resources/org.css= are no longer in git. They held absolute paths into another repository, so they were broken in any other clone. No rule or test reads them.
 - [2026-12-31 Thu] v4.0.0. GC weights in place of GC resampling, and five other changes to the fragments, counts, and alignment. Bin counts, ratios, and arm z-scores of earlier versions cannot be compared with those of v4.0.0.
   - [2026-12-31 Thu] The bin counts are corrected for GC by weights, as in the LUCAS code of Mathios et al. (2021). The weight of a fragment is the healthy fraction of its chromosome and GC stratum divided by the library's own fraction, and a bin sums the weights of its fragments. The earlier step drew fragments at random with the healthy fraction as the probability, which moved a library away from the healthy distribution: kh_01, used as its own healthy reference, had 14.2% of its fragments moved to another GC stratum, and now has a weight of 1 for all of them. The strata are 0.01 wide from 0.20 to 0.80 and hold the fragments of 100 to 220 bp. Rule =frag_gc_weight= and =scripts/weight_frags_by_gc.R= replace =frag_gc_sample= and =scripts/sample_frags_by_gc.R=, =lib.ref.weighted_frag.bed= replaces =lib.ref.sampled_frag.bed=, and the GC distribution and healthy summary gain a =chr= column.
   - [2026-12-31 Thu] The count table holds two counts: =count= is the GC-corrected one, and =count_raw= is the number of fragments. The ratios use =count=. The arm z-scores use =count_raw=, as in the LUCAS code, because they correct for GC with their own LOESS step and were corrected twice.
@@ -7969,7 +7970,8 @@ echo done > round2.done
 *** Known deviations from the biopipe standard
 - Research material stays in this repository: the =:bioinfo_dev:= fragment-window notebook section of =frag.org= (with its own :noexport: Ideas), and =dev/=, =data/= and =plots/=.
 - =config/cfdna-test.yaml= and =workflows/cfdna-test.smk= are a per-machine configuration and wrapper for the kh_01 full-genome check on jeff-beast, tracked here under Validation.
-- =resources/= holds files no rule reads: the export tooling and research files (=inline_html.py=, =org.css=, =frag_refs.bib=, the report HTML and the Mathios supplementary xlsx), and in =resources/data/= the older bin and region files =keep.bed=, =gc.bed=, =gc5mb.tsv= and =hg19-blacklist.v2.bed.gz=, and the Mathios 2021 bin table kept as the reference the hg38 bins are compared against.
+- =resources/= holds files no rule reads: the research files (=frag_refs.bib=, the report HTML and the Mathios supplementary xlsx), and in =resources/data/= the older bin and region files =keep.bed=, =gc.bed=, =gc5mb.tsv= and =hg19-blacklist.v2.bed.gz=, and the Mathios 2021 bin table kept as the reference the hg38 bins are compared against.
+- =resources/inline_html.py= and =resources/org.css= are links into the html repository on this machine. They are used only to export the notebook section to HTML, and git ignores them.
 - =config/precommit_git_hook= is tracked (pre-existing).
 - Undeclared config keys warn, they do not fail (as in rmeth).
 

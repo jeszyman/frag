@@ -1,1 +1,0 @@
-/home/jeszyman/repos/html/scripts/inline_html.py

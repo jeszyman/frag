@@ -29,3 +29,7 @@ docs/superpowers/
 
 # org LaTeX-preview cache
 ltximg/
+
+# Links into the html repository on this machine (HTML export only)
+resources/inline_html.py
+resources/org.css
