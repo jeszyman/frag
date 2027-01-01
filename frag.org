@@ -7374,6 +7374,8 @@ Four measurements of the v3.0.0 run are the basis of the changes in v4.0.0.
 - Longest fragments: 6,747 rows (0.005%) are longer than 1,000 bp, and the longest is 245 Mb.
 - Bin edges: 7,530 of 115.6 million counts come from fragments that cross a bin edge, which are counted on both sides of it. Counting fragments of 221 to 250 bp as long as well lowers the mean ratio from 0.289 to 0.285, and the bins keep their order (r = 1.000).
 
+[2026-12-31 Thu] kh_01 was run again with v4.0.0, with outputs under =/mnt/data/projects/cfdna/frag-v4.0.0/=. All 30 of 30 steps completed in 4 h 33 min. The fragment BED holds 144,281,882 fragments. Every GC weight is 1, because kh_01 is its own healthy reference, so the corrected and uncorrected bin counts are equal. The short/long ratio has a mean of 0.290 (SD 0.0129) over the 487 bins, where the v3.0.0 run had 0.282 (SD 0.0122), and the bin ratios of the two runs correlate at 0.988. No end-motif fraction changed by more than 1e-7. The published F-profile shares equal those above, and all 39 arm z-scores are NA with one library. Ratios, bin counts, and length histograms of the v3.0.0 run are superseded by this run.
+
 #+begin_example
 snakemake -s workflows/cfdna-test.smk --configfile config/cfdna-test.yaml --use-conda --cores 32
 #+end_example
