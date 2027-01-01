@@ -14,6 +14,19 @@ Fragmentomics pipeline for cell-free DNA whole-genome sequencing analysis. Extra
 [![smk-run](https://img.shields.io/github/actions/workflow/status/jeszyman/frag/smk-run.yaml?branch=master&label=smk-run)](https://github.com/jeszyman/frag/actions/workflows/smk-run.yaml)
 
 
+# Table of Contents
+
+-   [Key files](#key-files)
+-   [Including from your wrapper](#including-from-your-wrapper)
+-   [Configuration](#configuration)
+-   [Testing](#testing)
+-   [Directory structure](#directory-structure)
+-   [Change log](#change-log)
+-   [Working in this repo](#working-in-this-repo)
+
+
+<a id="key-files"></a>
+
 # Key files
 
 <table border="2" cellspacing="0" cellpadding="6" rules="groups" frame="hsides">
@@ -109,10 +122,14 @@ Fragmentomics pipeline for cell-free DNA whole-genome sequencing analysis. Extra
 </table>
 
 
+<a id="including-from-your-wrapper"></a>
+
 # Including from your wrapper
 
 [`workflows/frag.smk`](workflows/frag.smk) contains rules only and reads no config. Every path and parameter is a Python variable the including wrapper defines before its `include:` line; the list, one line per variable, is the comment at the top of `workflows/frag.smk`. [`workflows/test.smk`](workflows/test.smk) is the complete example: copy it, keep its variable block, and replace `rule all` with the outputs your project needs.  
 
+
+<a id="configuration"></a>
 
 # Configuration
 
@@ -127,6 +144,8 @@ The F-profile step reports two results for each library: the shares of the six F
 The conda environment is [`envs/frag-conda-env.yaml`](envs/frag-conda-env.yaml) (every package pinned, Snakemake included). Run Snakemake from inside it, or from any Snakemake with `--use-conda`. The lock file [`envs/frag-conda-env.linux-64.lock`](envs/frag-conda-env.linux-64.lock) lists the build of each package that the environment resolves to on 64-bit Linux, and `conda create -p <prefix> --file envs/frag-conda-env.linux-64.lock` installs the listed builds. After a change to the environment file, `conda list -p <prefix> --explicit --md5` on an environment built from it writes the new lock file.  
 
 
+<a id="testing"></a>
+
 # Testing
 
 -   Fixture run: [`tests/full/inputs/`](tests/full/inputs) holds a chr22 reference subset and 60,000 read pairs from each of four cfDNA WGS libraries of BioProject [PRJNA326698](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA326698), rebuilt by `tools/get_test_data.sh`. From the repository root, `snakemake --cores 4` runs it inside an environment built from [`envs/frag-conda-env.yaml`](envs/frag-conda-env.yaml) (or add `--use-conda`; the root [`Snakefile`](Snakefile) includes [`workflows/test.smk`](workflows/test.smk)); add `--dry-run` to plan only.
@@ -134,6 +153,8 @@ The conda environment is [`envs/frag-conda-env.yaml`](envs/frag-conda-env.yaml) 
 -   Unit tests: `python -m pytest -q tests/unit` (known-answer tests of the end-motif extractor, the motif matrix, the read regions, the DELFI bins, the fragment BED, the bin counts, the length histograms, the ratios, the motif diversity score and the GC steps, and tests of the config schema and of the module's wrapper contract). Tests that need samtools, bedtools or Rscript skip when they are not on PATH; `FRAG_REQUIRE_TOOLS=1` makes that an error.
 -   Continuous integration (GitHub Actions, on push to master and on pull requests): smk-dry (DAG dry run and unit tests), smk-run (full fixture run and pinned-output check), test-data (fixture rebuild).
 
+
+<a id="directory-structure"></a>
 
 # Directory structure
 
@@ -155,6 +176,8 @@ The conda environment is [`envs/frag-conda-env.yaml`](envs/frag-conda-env.yaml) 
         ├── expected/           expected copies of the floating-point fixture outputs
         └── full/inputs/        committed fixtures; the rest of tests/full/ is the run's output, git-ignored
 
+
+<a id="change-log"></a>
 
 # Change log
 
@@ -197,6 +220,8 @@ The conda environment is [`envs/frag-conda-env.yaml`](envs/frag-conda-env.yaml) 
     -   Full-genome validation: 6-sample run (3 healthy, 3 cancer) on ncbi\_hg38; all steps pass.
     -   Added the test data set (WGS cfDNA, PRJNA326698, chr22).
 
+
+<a id="working-in-this-repo"></a>
 
 # Working in this repo
 
